@@ -34,6 +34,7 @@ JumpServer 终端上的分组快捷命令栏。
 - **找得快**：按 `/` 聚焦筛选框，按名称、命令内容或分组过滤；点击分组名可折叠该分组。
 - **可排序、可备份**：设置页拖动调整顺序，支持导出 JSON，删除后可撤销。
 - **配色**：命令栏固定深色（与 Luna 终端一致），设置页跟随系统明暗主题。
+- **终端录制与缓冲导出**：一键录制长输出（`cat` / `tail` / SQL 查询结果）并导出为干净纯文本文件，支持每次弹窗选目录或设置页绑定固定目录自动写入，方便直接交给 AI Agent 分析。
 - **轻**：没有轮询，Service Worker 正常休眠；页面状态由事件驱动，稳态零 IPC。
 
 ## 安装
@@ -157,6 +158,9 @@ npm run package   # 生成 dist/sshpad-<version>.zip
 | `extension/catalog.js` | 命令栏视图数据（纯函数，可单测） |
 | `extension/sensitive.js` | 明文凭据识别与脱敏 |
 | `extension/send-string.js` | `\n` / `\p` 发送字符串解析 |
+| `extension/recording.js` | 终端输出 ANSI 清洗、脱敏与文件命名 |
+| `extension/fs-store.js` | 扩展本地目录句柄持久化与文件写入 |
+| `extension/save.html` / `save.js` | 目录授权与保存弹窗页面 |
 
 **要适配新版 JumpServer，通常只需要改 `extension/probe.js`**：
 上游的 DOM 选择器和 Vue 状态结构都收敛在那一个文件里。

@@ -157,6 +157,27 @@ button.danger { color: var(--danger); }
 .site-row strong { flex: 1; overflow-wrap: anywhere; min-width: 9em; }
 .site-row small { color: var(--muted); }
 
+/* ---- Recording settings & save popup ---- */
+.recording-summary {
+  margin: 0 0 10px; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface-2); font-size: 13px;
+}
+.recording-options { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 4px; }
+.save-shell { padding: 16px; }
+.save-card {
+  margin: 0 auto; max-width: 440px; padding: 18px;
+  border-radius: 12px; border: 1px solid var(--line); background: var(--surface);
+}
+.save-card h1 { font-size: 17px; margin: 0 0 8px; }
+.save-card input[type=text] {
+  box-sizing: border-box; width: 100%; border: 1px solid var(--line-strong);
+  background: Canvas; color: inherit; border-radius: 6px; padding: 6px 10px;
+}
+.save-remember { margin: 10px 0 14px; font-size: 13px; }
+.save-actions { margin-top: 8px; }
+#save-status { margin: 10px 0 0; font-size: 13px; color: var(--ok); }
+#save-status[data-level="error"] { color: var(--danger); }
+
 /* ---- Dialogs ---- */
 dialog {
   width: min(490px, calc(100% - 32px)); box-sizing: border-box; padding: 20px;

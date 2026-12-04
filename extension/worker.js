@@ -3,11 +3,28 @@ import { longestSubmission, parseSendString, usesSendString } from './send-strin
 import { libraryWithEdits, orderedSources, readSite, validateColor, validateCommand, validateLibrary, validateName, visibleLibrary } from './library.js';
 import { buildCatalog } from './catalog.js';
 import { credentialHint } from './sensitive.js';
+import { normalizeRecordingSettings, prepareRecordingFile } from './recording.js';
+import { getSavedDirHandle, queryDirPermission, writeTextToDirectory } from './fs-store.js';
 
 const scriptId = 'sshpad-bar';
 const probeId = 'sshpad-probe';
 const storageReady = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 let mutations = Promise.resolve();
+const pendingSaves = new Map();
+const PENDING_TTL_MS = 30 * 60 * 1000;
+const CHUNK_CHARS = 1024 * 1024;
+
+function prunePendingSaves() {
+  const cutoff = Date.now() - PENDING_TTL_MS;
+  for (const [id, item] of pendingSaves) {
+    if (item.createdAt < cutoff) pendingSaves.delete(id);
+  }
+}
+
+async function readRecordingSettings() {
+  const { recordingSettings } = await chrome.storage.local.get('recordingSettings');
+  return normalizeRecordingSettings(recordingSettings);
+}
 
 function serialize(operation) {
   const result = mutations.then(operation);
@@ -274,8 +291,28 @@ async function restoreSources({ before, expected }) {
 
 async function optionsMessage(message) {
   if (message.type === 'settings') {
-    const [sites, data] = await Promise.all([readSites(), chrome.storage.local.get('libraries')]);
-    return { sites, ...data };
+    const [sites, data, recording] = await Promise.all([
+      readSites(),
+      chrome.storage.local.get('libraries'),
+      readRecordingSettings(),
+    ]);
+    return { sites, ...data, recording };
+  }
+  if (message.type === 'recording-settings') {
+    return serialize(async () => {
+      const current = await readRecordingSettings();
+      const next = normalizeRecordingSettings({
+        dirName: message.dirName !== undefined ? message.dirName : current.dirName,
+        cleanAnsi: message.cleanAnsi !== undefined ? message.cleanAnsi : current.cleanAnsi,
+        redactSecrets: message.redactSecrets !== undefined ? message.redactSecrets : current.redactSecrets,
+      });
+      await chrome.storage.local.set({ recordingSettings: next });
+      return { recording: next };
+    });
+  }
+  if (message.type === 'recording-pending-clear') {
+    if (typeof message.id === 'string') pendingSaves.delete(message.id);
+    return { ok: true };
   }
   if (message.type === 'reorder') return serialize(() => reorder(message));
   if (message.type === 'restore') return serialize(() => restoreSources(message));
@@ -334,12 +371,13 @@ async function terminalMessage(message, sender) {
   }
 
   if (message.type === 'status') {
-    const result = await run(null);
+    const [result, recording] = await Promise.all([run(null), readRecordingSettings()]);
     const revisionKey = JSON.stringify([site.groups, orderedSources(libraries).map(source => source.revision)]);
     return {
       ...result,
       revisionKey,
       hasSites: sites.length > 0,
+      recording,
       catalog: revisionKey === message.knownRevision ? undefined : catalogForSite(),
     };
   }
@@ -371,20 +409,178 @@ async function terminalMessage(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !sender.url || !message || typeof message !== 'object') return;
   const fromOptions = sender.url === chrome.runtime.getURL('options.html');
-  storageReady.then(() => fromOptions ? optionsMessage(message) : terminalMessage(message, sender))
+  const fromSave = sender.url.startsWith(chrome.runtime.getURL('save.html'));
+  const trustedUi = fromOptions || fromSave;
+  storageReady.then(() => trustedUi ? optionsMessage(message) : terminalMessage(message, sender))
     .then(respond, error => {
-      respond(fromOptions ? { error: error.message } : { reason: '扩展无法访问当前 Luna 页面。' });
+      respond(trustedUi ? { error: error.message } : { reason: '扩展无法访问当前 Luna 页面。' });
     });
   return true;
+});
+
+async function verifyLunaSender(sender) {
+  if (!sender || sender.id !== chrome.runtime.id || !sender.url || sender.frameId !== 0 ||
+      !sender.documentId || sender.tab?.id === undefined) {
+    return null;
+  }
+  let url;
+  try { url = new URL(sender.url); } catch { return null; }
+  if (!/(^|\/)luna(?:\/|$)/.test(url.pathname)) return null;
+  const sites = await readSites();
+  const site = sites.find(item => item.origin === url.origin);
+  if (!site || !await hasPermission(site)) return null;
+  return site;
+}
+
+function sendChunks(port, content) {
+  for (let offset = 0; offset < content.length; offset += CHUNK_CHARS) {
+    port.postMessage({ type: 'chunk', data: content.slice(offset, offset + CHUNK_CHARS) });
+  }
+}
+
+async function openSavePopup(entry) {
+  prunePendingSaves();
+  const id = crypto.randomUUID();
+  pendingSaves.set(id, { ...entry, createdAt: Date.now() });
+  try {
+    await chrome.windows.create({
+      url: chrome.runtime.getURL(`save.html?id=${encodeURIComponent(id)}`),
+      type: 'popup',
+      width: 480,
+      height: 340,
+      focused: true,
+    });
+  } catch (error) {
+    pendingSaves.delete(id);
+    throw error;
+  }
+  return id;
+}
+
+chrome.runtime.onConnect.addListener(port => {
+  if (port.sender?.id !== chrome.runtime.id) {
+    port.disconnect();
+    return;
+  }
+  if (port.name === 'sshpad-save-fetch') {
+    if (!port.sender.url?.startsWith(chrome.runtime.getURL('save.html'))) {
+      port.disconnect();
+      return;
+    }
+    port.onMessage.addListener(async message => {
+      await storageReady;
+      if (message?.type !== 'get' || typeof message.id !== 'string') return;
+      const entry = pendingSaves.get(message.id);
+      if (!entry) {
+        port.postMessage({ type: 'error', reason: '待保存内容已过期或已保存。' });
+        return;
+      }
+      port.postMessage({
+        type: 'meta',
+        filename: entry.filename,
+        bytes: entry.bytes,
+        lines: entry.lines,
+        dirName: entry.dirName,
+        needsPermission: entry.needsPermission,
+        stopReason: entry.stopReason,
+        truncated: entry.truncated,
+      });
+      sendChunks(port, entry.content);
+      port.postMessage({ type: 'end' });
+    });
+    return;
+  }
+
+  if (port.name !== 'sshpad-recording') return;
+  let meta = null;
+  const chunks = [];
+  let finished = false;
+  const sender = port.sender;
+
+  port.onMessage.addListener(async message => {
+    if (finished || !message || typeof message !== 'object') return;
+    if (message.type === 'meta') {
+      meta = message;
+      return;
+    }
+    if (message.type === 'chunk' && typeof message.data === 'string') {
+      chunks.push(message.data);
+      return;
+    }
+    if (message.type !== 'end') return;
+    finished = true;
+    try {
+      await storageReady;
+      const site = await verifyLunaSender(sender);
+      if (!site) {
+        port.postMessage({ type: 'result', ok: false, reason: '当前页面尚未获准使用扩展。' });
+        return;
+      }
+      const settings = await readRecordingSettings();
+      const { content, filename, bytes, lines } = prepareRecordingFile({
+        rawText: chunks.join(''),
+        label: meta?.label,
+        alreadyClean: Boolean(meta?.alreadyClean),
+        settings,
+      });
+
+      if (meta?.mode === 'format') {
+        sendChunks(port, content);
+        port.postMessage({ type: 'result', ok: true, filename, bytes, lines });
+        return;
+      }
+
+      let needsPermission = false;
+      if (meta?.mode === 'auto' && settings.dirName) {
+        const dirHandle = await getSavedDirHandle();
+        if (dirHandle) {
+          const perm = await queryDirPermission(dirHandle);
+          if (perm === 'granted') {
+            try {
+              await writeTextToDirectory(dirHandle, filename, content);
+              port.postMessage({
+                type: 'result',
+                ok: true,
+                savedTo: `${dirHandle.name}/${filename}`,
+                filename,
+                bytes,
+                lines,
+              });
+              return;
+            } catch (error) {
+              console.warn('Direct write to saved directory failed, falling back to save popup.', error);
+            }
+          } else if (perm === 'prompt') {
+            needsPermission = true;
+          }
+        }
+      }
+
+      await openSavePopup({
+        filename,
+        content,
+        bytes,
+        lines,
+        dirName: settings.dirName,
+        needsPermission,
+        stopReason: meta?.stopReason ?? 'user',
+        truncated: Boolean(meta?.truncated),
+      });
+      port.postMessage({ type: 'result', ok: true, openedPopup: true, filename, bytes, lines });
+    } catch (error) {
+      port.postMessage({ type: 'result', ok: false, reason: error?.message || '保存终端输出失败。' });
+    }
+  });
 });
 
 // Storage changes used to be discovered by a 650ms poll in every tab. Pushing
 // them keeps the bar correct while letting the service worker sleep.
 let pushing = Promise.resolve();
 async function pushCatalogs() {
-  const [sites, { libraries = {} }] = await Promise.all([
+  const [sites, { libraries = {} }, recording] = await Promise.all([
     readSites(),
     chrome.storage.local.get('libraries'),
+    readRecordingSettings(),
   ]);
   const tabs = await chrome.tabs.query({});
   await Promise.all(tabs.map(async tab => {
@@ -405,7 +601,7 @@ async function pushCatalogs() {
       { library: libraryForSite(source), revision: source.revision }))));
     const revisionKey = JSON.stringify([site.groups, orderedSources(libraries).map(source => source.revision)]);
     await chrome.tabs.sendMessage(tab.id, {
-      type: 'catalog', catalog, revisionKey, hasSites: sites.length > 0,
+      type: 'catalog', catalog, revisionKey, hasSites: sites.length > 0, recording,
     }).catch(() => {});
   }));
 }
@@ -419,7 +615,7 @@ function schedulePush() {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (!changes.libraries && !changes.sites) return;
+  if (!changes.libraries && !changes.sites && !changes.recordingSettings) return;
   schedulePush();
 });
 

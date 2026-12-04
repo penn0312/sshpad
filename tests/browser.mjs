@@ -581,9 +581,161 @@ try {
   const beforeHotClick = (await received()).length;
   await click('Fixture date');
   await until(async () => (await received()).length === beforeHotClick + 1, 'Hot-reloaded bar submits without page refresh');
+
+  // ---- Terminal output recording & buffer snapshot ----
+  // 1. Fixed directory auto-save via extension-origin OPFS handle in IndexedDB.
+  const recordingOptions = await context.newPage();
+  await recordingOptions.goto(`chrome-extension://${id}/options.html`);
+  const fixedDirSetup = await recordingOptions.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('agent-logs', { create: true });
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('sshpad-fs', 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('handles')) req.result.createObjectStore('handles');
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('handles', 'readwrite');
+      tx.objectStore('handles').put(dir, 'recording-dir');
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    return chrome.runtime.sendMessage({ type: 'recording-settings', dirName: dir.name });
+  });
+  assert.equal(fixedDirSetup.recording.dirName, 'agent-logs');
+  await recordingOptions.reload();
+  await recordingOptions.getByText('固定目录：agent-logs（已授权，停止录制后直接写入）').waitFor();
+
+  await page.bringToFront();
+  await click('开始录制终端输出');
+  await button('停止录制并保存');
+  await page.evaluate(() => {
+    const termA = document.querySelector('#ko-A').contentWindow.state.connection.terminal;
+    const termB = document.querySelector('#ko-B').contentWindow.state.connection.terminal;
+    const utf8 = new TextEncoder().encode('select * from users;\r\n\x1b[32m| 1 | \u4e2d\u6587\u7528\u6237 |\x1b[0m\r\n');
+    // Split across a multi-byte Chinese UTF-8 character to verify streaming decode.
+    termA.write(utf8.slice(0, 29));
+    termA.write(utf8.slice(29));
+    window.activate('B');
+    termB.write('TAB_B_NOISE_SHOULD_NOT_MIX\r\n');
+  });
+  await click('停止录制并保存');
+  await status('已保存到 agent-logs/');
+  const fixedSaved = await recordingOptions.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('agent-logs');
+    const files = [];
+    for await (const [name, handle] of dir.entries()) {
+      if (handle.kind === 'file') {
+        const file = await handle.getFile();
+        files.push({ name, text: await file.text() });
+      }
+    }
+    return files;
+  });
+  assert.equal(fixedSaved.length, 1);
+  assert(fixedSaved[0].name.endsWith('.log'));
+  assert.equal(fixedSaved[0].text, 'select * from users;\n| 1 | \u4e2d\u6587\u7528\u6237 |\n');
+
+  // 2. No fixed directory: cancelling picker reveals retry button without losing data.
+  await recordingOptions.bringToFront();
+  await recordingOptions.getByRole('button', { name: '清除固定目录（每次弹窗选择）' }).click();
+  await recordingOptions.getByText('未设置固定目录（停止录制时将弹窗让你选择目录）').waitFor();
+
+  await page.bringToFront();
+  await page.getByRole('button', { name: 'Tab A' }).click();
+  await page.waitForFunction(() => document.querySelector('#View_A.active'));
+  await wait(300);
+  await button('开始录制终端输出');
+  await click('开始录制终端输出');
+  await button('停止录制并保存');
+  await page.evaluate(() => {
+    document.querySelector('#ko-A').contentWindow.state.connection.terminal.write('tail -f app.log\r\nline-1\r\n');
+  });
+  await click('停止录制并保存');
+  await status('已取消选择目录');
+  await button('保存待保存的录制');
+
+  // 3. Auto-stop on SSH disconnect opens save.html popup; pick & remember directory.
+  await click('开始录制终端输出');
+  await button('停止录制并保存');
+  await page.evaluate(() => {
+    const conn = document.querySelector('#ko-A').contentWindow.state.connection;
+    conn.terminal.write('mysql> show tables;\r\n');
+    conn.socket.readyState = WebSocket.CLOSED;
+    conn.socket.dispatchEvent(new Event('close'));
+  });
+  const savePopup = await context.waitForEvent('page', p => p.url().startsWith(`chrome-extension://${id}/save.html`));
+  await savePopup.getByText('终端已断开，已保留已录制内容').waitFor();
+  await savePopup.evaluate(() => {
+    window.showDirectoryPicker = async () => {
+      const root = await navigator.storage.getDirectory();
+      return root.getDirectoryHandle('picked-logs', { create: true });
+    };
+  });
+  await savePopup.getByLabel('记住此次选择的目录为固定保存目录').check();
+  await savePopup.getByRole('button', { name: '选择目录并保存' }).click();
+  await savePopup.waitForEvent('close');
+
+  // Reconnect Tab A, verify remembered fixed dir works for buffer snapshot export.
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const conn = document.querySelector('#ko-A').contentWindow.state.connection;
+    conn.socket.readyState = WebSocket.OPEN;
+    document.querySelector('#ko-A').contentWindow.setFixtureBuffer([
+      'mysql> select 1;',
+      { text: 'long-row-part-1-', isWrapped: false },
+      { text: 'part-2   ', isWrapped: true },
+      '   ',
+    ]);
+  });
+  await wait(300);
+  await button('导出终端缓冲');
+  await click('导出终端缓冲');
+  await status('已保存到 picked-logs/');
+  const pickedSaved = await recordingOptions.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('picked-logs');
+    const texts = [];
+    for await (const [, handle] of dir.entries()) {
+      if (handle.kind === 'file') texts.push(await (await handle.getFile()).text());
+    }
+    return texts;
+  });
+  assert.equal(pickedSaved.length, 2);
+  assert(pickedSaved.includes('mysql> show tables;\n'));
+  assert(pickedSaved.includes('mysql> select 1;\nlong-row-part-1-part-2\n'));
+
+  // 4. Clear fixed dir and verify save.html direct-download fallback on disconnect.
+  await recordingOptions.bringToFront();
+  await recordingOptions.getByText('固定目录：picked-logs（已授权，停止录制后直接写入）').waitFor();
+  await recordingOptions.getByRole('button', { name: '清除固定目录（每次弹窗选择）' }).click();
+  await recordingOptions.getByText('未设置固定目录（停止录制时将弹窗让你选择目录）').waitFor();
+
+  await page.bringToFront();
+  await click('开始录制终端输出');
+  await button('停止录制并保存');
+  await page.evaluate(() => {
+    const conn = document.querySelector('#ko-A').contentWindow.state.connection;
+    conn.terminal.write('before disconnect\r\n');
+    conn.socket.readyState = WebSocket.CLOSED;
+    conn.socket.dispatchEvent(new Event('close'));
+  });
+  const downloadPopup = await context.waitForEvent('page', p => p.url().startsWith(`chrome-extension://${id}/save.html`));
+  await downloadPopup.getByText('终端已断开，已保留已录制内容').waitFor();
+  const [saveDownload] = await Promise.all([
+    downloadPopup.waitForEvent('download'),
+    downloadPopup.getByRole('button', { name: '直接下载文件' }).click(),
+  ]);
+  assert.equal(await readFile(await saveDownload.path(), 'utf8'), 'before disconnect\n');
+
   assert.deepEqual(pageErrors, []);
 
-  console.log('Chrome MV3 fixture passed: authorization scope, import/diff, order, A/B targeting, single CR, terminal focus for interactive input, split, race, disconnect, permissions, refresh, wrapping, and manual management, bulk delete, legacy settings, independent site groups, color presets and original button labels, group renaming, unpacked extension update, live hot-reload, footer colour adoption, and delayed Send String submissions, reordering, undo, export and folding.');
+  console.log('Chrome MV3 fixture passed: authorization scope, import/diff, order, A/B targeting, single CR, terminal focus for interactive input, split, race, disconnect, permissions, refresh, wrapping, and manual management, bulk delete, legacy settings, independent site groups, color presets and original button labels, group renaming, unpacked extension update, live hot-reload, footer colour adoption, delayed Send String submissions, reordering, undo, export, folding, and terminal output recording/dumping.');
 } finally {
   await Promise.allSettled(contexts.map(context => context.close()));
   for (const server of servers) server.close();

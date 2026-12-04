@@ -3,8 +3,48 @@
 <div id="app"><input id="terminal-input" aria-label="Substitute terminal input"></div>
 <script>
   const id = new URLSearchParams(location.search).get('fixture');
+  const listeners = new Map();
+  const socket = {
+    readyState: WebSocket.OPEN,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of [...(listeners.get(event.type) ?? [])]) fn(event);
+      return true;
+    },
+  };
+  const bufferLines = [];
+  const terminal = {
+    written: [],
+    write(data) {
+      this.written.push(data);
+    },
+    buffer: {
+      active: {
+        get length() { return bufferLines.length; },
+        getLine(index) { return bufferLines[index] ?? null; },
+      },
+    },
+  };
+  window.setFixtureBuffer = lines => {
+    bufferLines.length = 0;
+    for (const item of lines) {
+      const entry = typeof item === 'string' ? { text: item, isWrapped: false } : item;
+      bufferLines.push({
+        isWrapped: Boolean(entry.isWrapped),
+        translateToString(trimRight) {
+          return trimRight ? entry.text.replace(/[ \t]+$/, '') : entry.text;
+        },
+      });
+    }
+  };
   window.state = {
-    connection: { terminalId: id, sessionId: `session-${id}`, terminal: {}, socket: { readyState: WebSocket.OPEN } },
+    connection: { terminalId: id, sessionId: `session-${id}`, terminal, socket },
     terminal: { currentTab: '' },
     clipboard: { defaultAccess: { paste: { enabled: true, textLimit: 0 } } },
   };

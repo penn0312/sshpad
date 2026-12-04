@@ -16,6 +16,7 @@
       </div>
       <nav aria-label="设置导航">
         <a href="#sites" data-nav="sites">站点授权</a>
+        <a href="#recording" data-nav="recording">终端录制</a>
         <a href="#library" data-nav="library">命令库</a>
         <a href="#import" data-nav="import">导入与导出</a>
       </nav>
@@ -35,6 +36,22 @@
       <p id="site-help" class="field-help">
         授权后打开该站点的 Luna 页面，终端底部会出现命令栏。扩展只在 Luna 页面运行，
         不会读取其他网站。
+      </p>
+    </section>
+    <section id="recording" aria-labelledby="recording-heading">
+      <h2 id="recording-heading">终端输出录制</h2>
+      <p id="recording-dir-summary" class="recording-summary"></p>
+      <div class="controls">
+        <button id="choose-recording-dir" type="button">选择固定保存目录</button>
+        <button id="clear-recording-dir" type="button" class="secondary">清除固定目录（每次弹窗选择）</button>
+      </div>
+      <div class="recording-options">
+        <label class="checkbox"><input type="checkbox" id="recording-clean-ansi" checked> 导出时清洗 ANSI 控制字符与颜色码（推荐发给 AI Agent 时开启）</label>
+        <label class="checkbox"><input type="checkbox" id="recording-redact-secrets"> 导出前自动脱敏常见密码、令牌与环境变量密钥</label>
+      </div>
+      <p id="recording-status" role="status"></p>
+      <p class="field-help">
+        不设置固定目录时，点击底栏「停止」或「导出终端缓冲」会弹窗让你选择目录；设置固定目录后可直接写入该文件夹。
       </p>
     </section>
     <section id="library" aria-labelledby="library-heading">

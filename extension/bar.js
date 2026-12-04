@@ -136,6 +136,20 @@
     }
     .icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .icon:hover { color: var(--text); }
+    .rec-btn, .save-retry-btn {
+      gap: 4px; padding: 3px 7px; font-size: 11px; white-space: nowrap;
+    }
+    .rec-dot { width: 7px; height: 7px; border-radius: 50%; background: #e05359; flex: none; }
+    .rec-btn[data-recording] {
+      border-color: var(--danger); color: var(--danger);
+      background: color-mix(in srgb, var(--danger) 14%, var(--sunken));
+    }
+    .rec-btn[data-recording] .rec-dot { border-radius: 1px; animation: rec-pulse 1.1s ease-in-out infinite; }
+    .save-retry-btn { border-color: var(--warn); color: var(--warn); }
+    @keyframes rec-pulse { 50% { opacity: .45; } }
+    @media (prefers-reduced-motion: reduce) {
+      .rec-btn[data-recording] .rec-dot { animation: none; }
+    }
     /* The field only exists while filtering; otherwise it is a small affordance. */
     .search { display: none; }
     .tools[data-open] .search { display: block; flex: 1 1 190px; }
@@ -181,9 +195,45 @@
     ['path', { d: 'M2 4.5h6M12 4.5h2M2 11.5h2M8 11.5h6' }],
     ['circle', { cx: 10, cy: 4.5, r: 1.8 }], ['circle', { cx: 6, cy: 11.5, r: 1.8 }],
   ];
+  const DUMP_ICON = [
+    ['path', { d: 'M8 2.5v7M5.2 6.8 8 9.6l2.8-2.8' }],
+    ['path', { d: 'M3 11.5v1.8a.7.7 0 0 0 .7.7h8.6a.7.7 0 0 0 .7-.7v-1.8' }],
+  ];
 
   const tools = document.createElement('span');
   tools.className = 'tools';
+
+  const recordBtn = document.createElement('button');
+  recordBtn.type = 'button';
+  recordBtn.className = 'icon rec-btn';
+  recordBtn.dataset.role = 'record';
+  const recDot = document.createElement('span');
+  recDot.className = 'rec-dot';
+  recDot.setAttribute('aria-hidden', 'true');
+  const recLabel = document.createElement('span');
+  recLabel.textContent = '录制';
+  recordBtn.append(recDot, recLabel);
+  recordBtn.title = '开始录制终端输出';
+  recordBtn.setAttribute('aria-label', '开始录制终端输出');
+
+  const dumpBtn = document.createElement('button');
+  dumpBtn.type = 'button';
+  dumpBtn.className = 'icon';
+  dumpBtn.dataset.role = 'dump';
+  dumpBtn.append(icon(DUMP_ICON));
+  dumpBtn.title = '导出当前终端缓冲区';
+  dumpBtn.setAttribute('aria-label', '导出终端缓冲');
+
+  const retrySaveBtn = document.createElement('button');
+  retrySaveBtn.type = 'button';
+  retrySaveBtn.className = 'icon save-retry-btn';
+  retrySaveBtn.dataset.role = 'retry-save';
+  retrySaveBtn.textContent = '保存';
+  retrySaveBtn.title = '重新选择目录并保存刚才的录制';
+  retrySaveBtn.setAttribute('aria-label', '保存待保存的录制');
+  retrySaveBtn.hidden = true;
+
+  tools.append(recordBtn, dumpBtn, retrySaveBtn);
 
   const search = document.createElement('input');
   search.type = 'search';
@@ -242,10 +292,19 @@
   let loading = true;
   let executing = false;
   let feedback = '';
+  let feedbackLevel = 'error';
   let armed = null;
   let armedTimer = 0;
   let catalogTimer = 0;
   let feedbackTimer = 0;
+  let recordingSettings = { dirName: null, cleanAnsi: true, redactSecrets: false };
+  let recordingState = null;
+  let recordingTickTimer = 0;
+  let saving = false;
+  let unsavedRecording = null;
+  let pendingStopResolver = null;
+  let pendingDumpResolver = null;
+  let stopHandledManually = false;
 
   // Folded groups survive reloads. Only opaque group ids are stored, in the
   // page's own localStorage, so nothing sensitive is exposed to the page.
@@ -260,16 +319,66 @@
 
   // The probe only posts on change, so expiry cannot be lazy: it needs its own
   // timer, otherwise a stale message sits on screen until the next event.
-  function setFeedback(text, holdMs) {
+  function setFeedback(text, holdMs, level = 'error') {
     if (feedbackTimer) clearTimeout(feedbackTimer);
     feedbackTimer = 0;
     feedback = text;
+    feedbackLevel = level;
     if (!holdMs) return;
     feedbackTimer = setTimeout(() => {
       feedbackTimer = 0;
       feedback = '';
+      feedbackLevel = 'error';
       paintStatus();
     }, holdMs);
+  }
+
+  function formatBytesCompact(bytes) {
+    const value = Math.max(0, Number(bytes) || 0);
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 * 1024) return `${(value / 1024).toFixed(value < 10 * 1024 ? 1 : 0)} KB`;
+    return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatDurationCompact(ms) {
+    const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function paintRecorder() {
+    const active = Boolean(recordingState);
+    recordBtn.toggleAttribute('data-recording', active);
+    if (active) {
+      const elapsed = formatDurationCompact(Date.now() - recordingState.startedAt);
+      const size = formatBytesCompact(recordingState.bytes);
+      recLabel.textContent = `停止 ${elapsed} · ${size}`;
+      recordBtn.title = `停止录制并保存（${recordingState.label}）`;
+      recordBtn.setAttribute('aria-label', '停止录制并保存');
+      recordBtn.disabled = saving;
+    } else {
+      recLabel.textContent = '录制';
+      recordBtn.title = recordingSettings.dirName
+        ? `开始录制终端输出（固定目录：${recordingSettings.dirName}）`
+        : '开始录制终端输出';
+      recordBtn.setAttribute('aria-label', '开始录制终端输出');
+      recordBtn.disabled = saving || !status.target;
+    }
+    dumpBtn.disabled = saving || active || !status.target;
+    retrySaveBtn.hidden = !unsavedRecording || active;
+    retrySaveBtn.disabled = saving;
+  }
+
+  function syncRecordTick() {
+    if (recordingState && !recordingTickTimer) {
+      recordingTickTimer = setInterval(paintRecorder, 1000);
+    } else if (!recordingState && recordingTickTimer) {
+      clearInterval(recordingTickTimer);
+      recordingTickTimer = 0;
+    }
   }
 
   // Where the bar docks. Tried in order; the last resort is fixed positioning on
@@ -335,6 +444,7 @@
     life.abort();
     if (catalogTimer) { clearTimeout(catalogTimer); catalogTimer = 0; }
     if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = 0; }
+    if (recordingTickTimer) { clearInterval(recordingTickTimer); recordingTickTimer = 0; }
     disarm();
   }
 
@@ -381,7 +491,8 @@
   function paintStatus() {
     let level = 'ok';
     let text = '';
-    if (feedback) { level = 'error'; text = feedback; }
+    if (feedback) { level = feedbackLevel; text = feedback; }
+    else if (saving) { level = 'busy'; text = '正在保存终端输出…'; }
     else if (executing) { level = 'busy'; text = '正在提交…'; }
     else if (loading) { level = 'idle'; }
     else if (status.reason) { level = 'error'; text = status.reason; }
@@ -573,7 +684,9 @@
     if (host.parentNode !== parent) parent.append(host);
     syncChromeColor();
     status = Object.assign({}, status, next);
+    if (next.recording) recordingSettings = next.recording;
     paintRows();
+    paintRecorder();
     paintStatus();
   }
 
@@ -586,11 +699,253 @@
     host.remove();
   }, { signal: life.signal });
 
+  function sendRecordingPort(payload) {
+    return new Promise(resolve => {
+      if (orphaned || !contextAlive()) {
+        if (!orphaned) orphan();
+        resolve({ ok: false, reason: '扩展已更新或重新加载，请刷新 Luna 页面。' });
+        return;
+      }
+      let port;
+      try {
+        port = chrome.runtime.connect({ name: 'sshpad-recording' });
+      } catch (error) {
+        resolve({ ok: false, reason: error?.message || '无法连接扩展后台。' });
+        return;
+      }
+      let settled = false;
+      const formattedChunks = [];
+      port.onMessage.addListener(msg => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'chunk' && typeof msg.data === 'string') {
+          formattedChunks.push(msg.data);
+          return;
+        }
+        if (msg.type === 'result') {
+          settled = true;
+          port.disconnect();
+          resolve(payload.mode === 'format' ? { ...msg, content: formattedChunks.join('') } : msg);
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        if (!settled) resolve({ ok: false, reason: '保存过程中连接中断。' });
+      });
+
+      port.postMessage({
+        type: 'meta',
+        label: payload.label,
+        alreadyClean: Boolean(payload.alreadyClean),
+        mode: payload.mode,
+        stopReason: payload.stopReason ?? 'user',
+        truncated: Boolean(payload.truncated),
+      });
+      const raw = String(payload.rawText ?? '');
+      const CHUNK = 1024 * 1024;
+      for (let i = 0; i < raw.length; i += CHUNK) {
+        port.postMessage({ type: 'chunk', data: raw.slice(i, i + CHUNK) });
+      }
+      port.postMessage({ type: 'end' });
+    });
+  }
+
+  async function writeDirectly(dirHandle, payload) {
+    const formatted = await sendRecordingPort({ ...payload, mode: 'format' });
+    if (!formatted.ok) throw new Error(formatted.reason || '格式化录制输出失败。');
+    const fileHandle = await dirHandle.getFileHandle(formatted.filename, { create: true });
+    const writable = await fileHandle.createWritable();
+    try {
+      await writable.write(formatted.content);
+      await writable.close();
+    } catch (error) {
+      await writable.abort().catch(() => {});
+      throw error;
+    }
+    return { savedTo: `${dirHandle.name}/${formatted.filename}`, filename: formatted.filename };
+  }
+
+  async function saveWithPicker({ pickerPromise, dataPromise, payload }) {
+    saving = true;
+    paintRecorder();
+    paintStatus();
+    let dirHandle = null;
+    let pickerAborted = false;
+    let pickerError = null;
+
+    if (pickerPromise) {
+      try {
+        dirHandle = await pickerPromise;
+      } catch (error) {
+        if (error?.name === 'AbortError') pickerAborted = true;
+        else pickerError = error;
+      }
+    }
+
+    let captured = payload;
+    if (!captured && dataPromise) {
+      try {
+        captured = await dataPromise;
+      } catch (error) {
+        saving = false;
+        setFeedback(error?.message || '获取终端输出失败。', 3500, 'error');
+        paintRecorder();
+        paintStatus();
+        return;
+      }
+    }
+
+    if (!captured || !captured.ok) {
+      saving = false;
+      setFeedback(captured?.reason || '没有可保存的终端输出。', 3000, 'error');
+      paintRecorder();
+      paintStatus();
+      return;
+    }
+
+    if (pickerAborted) {
+      unsavedRecording = captured;
+      saving = false;
+      setFeedback('已取消选择目录，可点「保存」重新选择。', 4000, 'error');
+      paintRecorder();
+      paintStatus();
+      return;
+    }
+
+    try {
+      if (dirHandle) {
+        const res = await writeDirectly(dirHandle, captured);
+        unsavedRecording = null;
+        setFeedback(`已保存到 ${res.savedTo}`, 4000, 'ok');
+      } else if (pickerError) {
+        // If native picker failed (e.g. non-secure context), fall back to save popup.
+        const res = await sendRecordingPort({ ...captured, mode: 'popup' });
+        if (!res.ok) throw new Error(res.reason || '保存失败。');
+        unsavedRecording = null;
+        setFeedback('请在弹出的窗口中选择保存目录。', 3500, 'ok');
+      } else {
+        const mode = recordingSettings.dirName ? 'auto' : 'popup';
+        const res = await sendRecordingPort({ ...captured, mode });
+        if (!res.ok) throw new Error(res.reason || '保存失败。');
+        unsavedRecording = null;
+        if (res.savedTo) setFeedback(`已保存到 ${res.savedTo}`, 4000, 'ok');
+        else setFeedback('请在弹出的窗口中确认保存目录。', 3500, 'ok');
+      }
+    } catch (error) {
+      unsavedRecording = captured;
+      setFeedback(error?.message || '保存终端输出失败。', 4000, 'error');
+    } finally {
+      saving = false;
+      paintRecorder();
+      paintStatus();
+    }
+  }
+
+  function awaitProbeMessage(assign, timeoutMs = 4000) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        assign(null);
+        reject(new Error('读取终端输出超时，请重试。'));
+      }, timeoutMs);
+      assign(value => {
+        clearTimeout(timer);
+        assign(null);
+        resolve(value);
+      });
+    });
+  }
+
+  recordBtn.addEventListener('click', event => {
+    if (!event.isTrusted || saving) return;
+    if (!recordingState) {
+      if (!status.target) return;
+      unsavedRecording = null;
+      window.postMessage({ tag: 'sshpad/record-start', target: status.target }, location.origin);
+      return;
+    }
+    stopHandledManually = true;
+    const dataPromise = awaitProbeMessage(fn => { pendingStopResolver = fn; });
+    window.postMessage({ tag: 'sshpad/record-stop' }, location.origin);
+    let pickerPromise = null;
+    if (!recordingSettings.dirName && typeof window.showDirectoryPicker === 'function') {
+      pickerPromise = window.showDirectoryPicker({ id: 'sshpad-recordings', mode: 'readwrite' });
+    }
+    saveWithPicker({ pickerPromise, dataPromise });
+  });
+
+  dumpBtn.addEventListener('click', event => {
+    if (!event.isTrusted || saving || recordingState || !status.target) return;
+    const dataPromise = awaitProbeMessage(fn => { pendingDumpResolver = fn; });
+    window.postMessage({ tag: 'sshpad/record-dump', target: status.target }, location.origin);
+    let pickerPromise = null;
+    if (!recordingSettings.dirName && typeof window.showDirectoryPicker === 'function') {
+      pickerPromise = window.showDirectoryPicker({ id: 'sshpad-recordings', mode: 'readwrite' });
+    }
+    saveWithPicker({ pickerPromise, dataPromise });
+  });
+
+  retrySaveBtn.addEventListener('click', event => {
+    if (!event.isTrusted || saving || !unsavedRecording) return;
+    let pickerPromise = null;
+    if (!recordingSettings.dirName && typeof window.showDirectoryPicker === 'function') {
+      pickerPromise = window.showDirectoryPicker({ id: 'sshpad-recordings', mode: 'readwrite' });
+    }
+    saveWithPicker({ pickerPromise, payload: unsavedRecording });
+  });
+
   // The MAIN-world probe posts state straight from the page, so the bar reacts
   // without asking the worker anything. Sending still goes through the worker.
   addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin) return;
-    if (event.data && event.data.tag !== 'sshpad/state') return;
+    const tag = event.data && event.data.tag;
+    if (tag === 'sshpad/record-state') {
+      const next = event.data;
+      recordingState = next.active ? {
+        id: next.id,
+        label: next.label || 'terminal',
+        startedAt: next.startedAt || Date.now(),
+        bytes: next.bytes || 0,
+      } : null;
+      syncRecordTick();
+      paintRecorder();
+      return;
+    }
+    if (tag === 'sshpad/record-error') {
+      setFeedback(event.data.reason || '无法开始录制。', 3000, 'error');
+      paintStatus();
+      return;
+    }
+    if (tag === 'sshpad/record-done') {
+      const payload = {
+        ok: true,
+        rawText: event.data.rawText ?? '',
+        label: event.data.label || 'terminal',
+        alreadyClean: false,
+        stopReason: event.data.reason || 'user',
+        truncated: Boolean(event.data.truncated),
+      };
+      if (pendingStopResolver) {
+        pendingStopResolver(payload);
+        stopHandledManually = false;
+      } else if (stopHandledManually) {
+        stopHandledManually = false;
+      } else {
+        // Auto-stop (SSH disconnect or 50MB cap): open save popup or write fixed dir.
+        saveWithPicker({ payload });
+      }
+      return;
+    }
+    if (tag === 'sshpad/record-dump-result') {
+      const payload = event.data.ok ? {
+        ok: true,
+        rawText: event.data.text ?? '',
+        label: event.data.label || 'terminal',
+        alreadyClean: true,
+        stopReason: 'dump',
+        truncated: false,
+      } : { ok: false, reason: event.data.reason || '导出缓冲失败。' };
+      if (pendingDumpResolver) pendingDumpResolver(payload);
+      return;
+    }
+    if (tag !== 'sshpad/state') return;
     const state = event.data && event.data.state;
     if (!state || detached) return;
     loading = false;
@@ -602,6 +957,7 @@
     const revisionKeyBefore = status.revisionKey;
     status = Object.assign({}, status, next, { revisionKey: revisionKeyBefore });
     paintRows();
+    paintRecorder();
     paintStatus();
     // A terminal appearing or disappearing can change which commands apply.
     if (catalogTimer) return;
@@ -629,6 +985,10 @@
       if (message.type !== 'catalog') return;
       loading = false;
       if (message.hasSites !== undefined) status.hasSites = message.hasSites;
+      if (message.recording) {
+        recordingSettings = message.recording;
+        paintRecorder();
+      }
       if (message.catalog) {
         revisionKey = message.revisionKey;
         status.revisionKey = message.revisionKey;
@@ -678,6 +1038,7 @@
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, layout];
     }
     window.postMessage({ tag: 'sshpad/sample' }, location.origin);
+    window.postMessage({ tag: 'sshpad/record-query' }, location.origin);
     sync();
     setTimeout(sync, 300);
   }

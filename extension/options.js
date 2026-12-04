@@ -1,5 +1,6 @@
 import { commandColors, diffLibrary, exportLibrary, libraryWithEdits, orderedSources, validateCommand, validateLibrary, validateName } from './library.js';
 import { setupSites } from './site-settings.js';
+import { setupRecording } from './recording-settings.js';
 
 const view = id => document.getElementById(id);
 let pending = null;
@@ -61,6 +62,7 @@ function undoFor(previous, next) {
 }
 
 const siteSettings = setupSites(request);
+const recordingSettings = setupRecording(request);
 let commandChecks = [];
 let groupChecks = [];
 
@@ -626,8 +628,9 @@ view('load-example').addEventListener('click', async () => {
 });
 
 try {
-  const { sites, libraries } = await request({ type: 'settings' });
+  const { sites, libraries, recording } = await request({ type: 'settings' });
   siteSettings.showSites(sites);
+  await recordingSettings.showRecording(recording);
   showLibraries(libraries);
 } catch (error) {
   view('site-status').textContent = error.message;

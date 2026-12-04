@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import { buildCatalog, emptyText, filterCatalog, statusText } from '../extension/catalog.js';
 import { applyOrder, exportLibrary, libraryWithEdits, validateLibrary } from '../extension/library.js';
 import { credentialHint, hasCredential, redactCommand } from '../extension/sensitive.js';
+import {
+  buildRecordingFilename,
+  cleanTerminalOutput,
+  formatBytes,
+  formatDuration,
+  normalizeRecordingSettings,
+  prepareRecordingFile,
+  redactOutput,
+  sanitizeLabel,
+} from '../extension/recording.js';
 
 const sources = [
   { revision: 'r1', library: { sourceId: 'ops', groups: [
@@ -121,4 +131,48 @@ assert.equal(exported.groups[2].commands[0].mode, 'shell');
 assert.deepEqual(validateLibrary(JSON.parse(JSON.stringify(exported))), exported);
 assert.deepEqual(exportLibrary({}).groups, []);
 
-console.log('Unit checks passed: catalog, filtering, status, empty states, credential detection and redaction, ordering and export.');
+// Recording utilities: ANSI stripping, line controls, multi-line redaction and filenames.
+assert.equal(
+  cleanTerminalOutput('\x1b]0;prod-db\x07\x1b[32m+----+-------+\x1b[0m\r\n| id | name  |\r\n|  1 | \u4e2d\u6587  |\r\n'),
+  '+----+-------+\n| id | name  |\n|  1 | \u4e2d\u6587  |\n',
+);
+assert.equal(cleanTerminalOutput('loading 10%\rloading 100%\nabcd\b\bXY\r\n'), 'loading 100%\nabXY\n');
+assert.equal(cleanTerminalOutput('ok   \x1b[K\r\n'), 'ok\n');
+
+const multiSecret = 'mysql -u root -psecret123\nexport API_KEY=supersecret99\nBearer abcdefghijklmnop1234';
+const redactedLines = redactOutput(multiSecret).split('\n');
+assert.equal(redactedLines.length, 3);
+for (const line of redactedLines) assert.equal(hasCredential(line), false, line);
+
+assert.equal(sanitizeLabel('  prod / db:01  '), 'prod-db-01');
+assert.equal(sanitizeLabel('///'), 'terminal');
+const fixedDate = new Date(2026, 11, 4, 17, 30, 5);
+assert.equal(buildRecordingFilename({ label: 'prod db', date: fixedDate }), 'sshpad-prod-db-20261204-173005.log');
+assert.equal(formatBytes(512), '512 B');
+assert.equal(formatBytes(2048), '2.0 KB');
+assert.equal(formatBytes(15 * 1024), '15 KB');
+assert.equal(formatBytes(3 * 1024 * 1024), '3.0 MB');
+assert.equal(formatDuration(65000), '01:05');
+assert.equal(formatDuration(3661000), '1:01:01');
+
+const preparedClean = prepareRecordingFile({
+  rawText: '\x1b[31mERR\x1b[0m\r\nexport DB_PASSWORD=hunter2\r\n',
+  label: 'db-01',
+  settings: { cleanAnsi: true, redactSecrets: true },
+  date: fixedDate,
+});
+assert.equal(preparedClean.filename, 'sshpad-db-01-20261204-173005.log');
+assert.equal(preparedClean.content, 'ERR\nexport DB_PASSWORD=\u2022\u2022\u2022\u2022\u2022\u2022\n');
+assert.equal(preparedClean.lines, 2);
+
+const preparedRaw = prepareRecordingFile({
+  rawText: '\x1b[31mERR\x1b[0m\r\n',
+  label: 'db-01',
+  settings: { cleanAnsi: false, redactSecrets: false },
+  date: fixedDate,
+});
+assert.equal(preparedRaw.filename, 'sshpad-db-01-20261204-173005.ansi');
+assert.equal(preparedRaw.content, '\x1b[31mERR\x1b[0m\r\n');
+assert.deepEqual(normalizeRecordingSettings(undefined), { dirName: null, cleanAnsi: true, redactSecrets: false });
+
+console.log('Unit checks passed: catalog, filtering, status, empty states, credential detection and redaction, ordering, export, and recording utilities.');

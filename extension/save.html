@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>保存终端输出 · sshpad</title>
+  <link rel="stylesheet" href="options.css">
+  <script type="module" src="save.js"></script>
+</head>
+<body class="save-shell">
+  <main class="save-card">
+    <h1>保存终端输出</h1>
+    <p id="save-meta" class="field-help">正在读取录制内容…</p>
+    <div id="save-body" hidden>
+      <label for="filename">文件名</label>
+      <input id="filename" type="text" maxlength="160" spellcheck="false" required>
+      <label class="checkbox save-remember">
+        <input type="checkbox" id="remember-dir">
+        记住此次选择的目录为固定保存目录
+      </label>
+      <div class="controls save-actions">
+        <button id="grant-and-save" type="button" hidden></button>
+        <button id="pick-dir-save" type="button">选择目录并保存</button>
+        <button id="download-file" type="button" class="secondary">直接下载文件</button>
+      </div>
+    </div>
+    <p id="save-status" role="status"></p>
+  </main>
+</body>
+</html>
