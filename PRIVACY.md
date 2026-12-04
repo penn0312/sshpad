@@ -1,19 +1,21 @@
 # Privacy Policy / 隐私政策
 
-Last updated: 2026-11-24
+Last updated: 2026-12-04
 
 ## 中文说明
 
 **sshpad** 是一款纯本地运行的 Chrome 扩展，不收集、不上传、不共享任何用户数据。
 
 ### 1. 数据收集与网络传输
-- 本扩展**不收集任何个人身份信息、浏览历史、终端内容或使用统计**。
+- 本扩展**不收集任何个人身份信息、浏览历史或使用统计**；终端输出内容仅在您主动点击「录制」或「导出终端缓冲」时于本地内存中临时收集，并在保存后立即释放，**绝不上传或经过任何外部服务器**。
 - 本扩展**不发起任何外部网络请求**，不包含第三方统计、广告、遥测脚本，也不加载任何远程代码。
 
 ### 2. 本地数据存储
-- 您添加的授权站点地址、命令库、分组配置、排序与编辑记录均仅保存在浏览器本地的 `chrome.storage.local` 中。
+- 您添加的授权站点地址、命令库、分组配置、排序、编辑记录与录制偏好均仅保存在浏览器本地的 `chrome.storage.local` 中。
+- 如您在设置页或保存弹窗中选择了「固定保存目录」，对应的目录句柄（`FileSystemDirectoryHandle`）仅存储在扩展自身域的 IndexedDB（`sshpad-fs`）中，网页脚本无法访问。
 - 扩展将 `chrome.storage.local` 的访问级别设置为 `TRUSTED_CONTEXTS`，网页端的内容脚本无法直接读取原始存储数据。
-- 您可以随时在扩展设置页删除命令或站点，或卸载扩展以彻底清除所有本地数据。
+- 录制的终端输出仅写入您显式授权的本地目录或通过浏览器的本地下载保存为文件。
+- 您可以随时在扩展设置页删除命令、站点或清除固定目录，或卸载扩展以彻底清除所有本地数据。
 
 ### 3. 权限使用说明
 - **`storage`**：在浏览器本地保存您的站点授权记录、命令库与自定义排序。
@@ -31,13 +33,15 @@ https://github.com/penn0312/sshpad
 **sshpad** is a strictly local Chrome extension. It does not collect, transmit, sell, or share any user data.
 
 ### 1. Data Collection & Network Activity
-- sshpad **does not collect** any personally identifiable information, browsing history, terminal output, or analytics/telemetry data.
+- sshpad **does not collect** any personally identifiable information, browsing history, or analytics/telemetry data. Terminal output is captured in local memory strictly when you explicitly click Record or Export Buffer, and is released once saved—it is **never transmitted to any external server**.
 - sshpad makes **zero external network requests**, includes no third-party trackers or ads, and loads no remote code.
 
 ### 2. Local Storage
-- Your authorized JumpServer site origins, command libraries, group selections, ordering, and local edits are stored exclusively on your device using `chrome.storage.local`.
+- Your authorized JumpServer site origins, command libraries, group selections, ordering, local edits, and recording preferences are stored exclusively on your device using `chrome.storage.local`.
+- If you configure a fixed recording directory, its `FileSystemDirectoryHandle` is stored solely inside the extension's own IndexedDB (`sshpad-fs`) and is never exposed to web pages.
 - Storage access is restricted to `TRUSTED_CONTEXTS` so untrusted page scripts cannot read raw storage entries.
-- You can delete any saved sites or commands in the extension's Options page at any time, or uninstall the extension to remove all local data.
+- Recorded terminal logs are written only to the local directory you select or saved via a local browser download.
+- You can delete any saved sites, commands, or directory handles in the extension's Options page at any time, or uninstall the extension to remove all local data.
 
 ### 3. Permissions
 - **`storage`**: Persists your authorized sites, command libraries, and preferences locally in `chrome.storage.local`.
