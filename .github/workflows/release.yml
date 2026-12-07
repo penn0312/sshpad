@@ -24,7 +24,7 @@ jobs:
 
       - name: Verify tag matches manifest and package versions
         run: |
-          node -e "
+          node <<'EOF'
           const fs = require('node:fs');
           const tag = process.env.GITHUB_REF_NAME;
           const manifest = JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8'));
@@ -37,7 +37,7 @@ jobs:
             console.error('tag ' + tag + ' != v' + manifest.version);
             process.exit(1);
           }
-          "
+          EOF
 
       - name: Install Chromium for the extension fixture
         run: |
@@ -57,13 +57,13 @@ jobs:
 
       - name: Prepare release notes from CHANGELOG.md
         run: |
-          node -e "
+          node <<'EOF'
           const fs = require('node:fs');
           const tag = process.env.GITHUB_REF_NAME;
           const version = tag.replace(/^v/, '');
           const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
           const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const match = new RegExp('^## \\\\[' + escaped + '\\\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\\\[|(?![\\s\\S]))', 'm').exec(changelog);
+          const match = new RegExp('^## \\[' + escaped + '\\][^\\n]*\\n([\\s\\S]*?)(?=^## \\[|(?![\\s\\S]))', 'm').exec(changelog);
           let body = match ? match[1].trim() : '';
           if (!body) body = 'Release ' + tag + '.';
           const footer = [
@@ -71,12 +71,12 @@ jobs:
             '---',
             '',
             '### 安装说明（Chrome / Microsoft Edge）',
-            '1. 下载本页附件中的 \`sshpad-' + version + '.zip\` 并解压到本地目录。',
-            '2. 打开 \`chrome://extensions\` 或 \`edge://extensions\`，开启「开发人员模式」。',
+            '1. 下载本页附件中的 `sshpad-' + version + '.zip` 并解压到本地目录。',
+            '2. 打开 `chrome://extensions` 或 `edge://extensions`，开启「开发人员模式」。',
             '3. 点击「加载已解压的扩展程序」，选择解压后的目录即可使用。',
           ].join('\n');
           fs.writeFileSync('dist/release-notes.md', body + '\n' + footer + '\n');
-          "
+          EOF
 
       - name: Publish GitHub Release
         env:
