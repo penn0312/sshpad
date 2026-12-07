@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "sshpad",
   "version": "1.4.0",
-  "description": "给 JumpServer Luna 终端加一条分组快捷命令栏，一键发送 SSH 命令，并支持实时录制终端输出与缓冲导出为本地文件。",
+  "description": "给 JumpServer Luna 终端加一条分组快捷命令栏，一键发送 SSH 命令，支持快捷键搜索连接主机与实时录制/缓冲导出终端输出。",
   "homepage_url": "https://github.com/penn0312/sshpad",
   "minimum_chrome_version": "123",
   "permissions": ["scripting", "storage"],
@@ -13,5 +13,10 @@
     "default_title": "配置 SSH 命令面板",
     "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png" }
   },
-  "options_ui": { "page": "options.html", "open_in_tab": true }
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "commands": {
+    "quick-connect": {
+      "description": "打开终端快捷连接搜索框"
+    }
+  }
 }

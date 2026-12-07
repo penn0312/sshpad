@@ -43,7 +43,7 @@ function applyLineControls(line) {
 }
 
 // Strips ANSI/VT escape sequences and normalizes line controls so captured
-// terminal logs are clean plain text suitable for AI agents.
+// terminal logs are clean plain text.
 export function cleanTerminalOutput(raw) {
   if (!raw) return '';
   let text = String(raw).replace(/\r\n/g, '\n');

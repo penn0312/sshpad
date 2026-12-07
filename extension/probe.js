@@ -1,14 +1,23 @@
 // Runs in the Luna page's MAIN world. Registered by worker.js with world:'MAIN'.
 //
-// Its only job: answer "which KoKo terminal is the user looking at, and is it
-// still connected?" and broadcast the answer to the bar. It never sends input.
-// Command delivery always goes back through the worker, which re-samples and
-// compares the target token, so nothing here is trusted for execution.
+// Responsibilities:
+// 1. Answer "which KoKo terminal is the user looking at, and is it still connected?"
+// 2. Capture live terminal output / scrollback snapshots when requested by the bar.
+// 3. Fetch permitted Quick Connect assets, invoke Luna's AssetTree, and bridge Alt+K.
+// It never sends terminal command input directly; command delivery goes through the
+// worker, which re-samples and verifies the target token.
 //
 // The isolated-world bar cannot read KoKo's Pinia store (separate JS realm),
 // which is why this has to live in the page's own world.
 (() => {
-  if (window.__lunaQuickSample) return;
+  if (typeof window.__lunaQuickProbeTeardown === 'function') {
+    try { window.__lunaQuickProbeTeardown(); } catch { /* ignore stale probe */ }
+  }
+
+  const life = new AbortController();
+  let stopped = false;
+  let tickTimer = 0;
+  let prefetchTimer = 0;
 
   const MESSAGE = 'sshpad/state';
   const REQUEST = 'sshpad/sample';
@@ -20,7 +29,18 @@
   const RECORD_DONE = 'sshpad/record-done';
   const RECORD_ERROR = 'sshpad/record-error';
   const RECORD_DUMP_RESULT = 'sshpad/record-dump-result';
+  const ASSETS_LOAD = 'sshpad/assets-load';
+  const ASSETS_RESULT = 'sshpad/assets-result';
+  const ASSET_CONNECT = 'sshpad/asset-connect';
+  const ASSET_CONNECT_RESULT = 'sshpad/asset-connect-result';
+  const TAB_ACTIVATE = 'sshpad/tab-activate';
+  const TAB_ACTIVATE_RESULT = 'sshpad/tab-activate-result';
+  const QUICK_CONNECT_TOGGLE = 'sshpad/quick-connect-toggle';
+  const FOCUS_TERMINAL = 'sshpad/focus-terminal';
   const MAX_RECORDING_BYTES = 50 * 1024 * 1024;
+  const ASSETS_CACHE_TTL_MS = 5 * 60 * 1000;
+  const ASSETS_PAGE_SIZE = 200;
+  const ASSETS_MAX_CACHED = 1000;
   const KOKO_PATH = /\/koko\/connect\/?$/;
   const LUNA_PATH = /(^|\/)luna(?:\/|$)/;
   // Every upstream selector lives here and nowhere else. When JumpServer
@@ -30,6 +50,7 @@
     pane: '.sub-view',
     batchInput: '.batch-input',
     activeTab: '.tabs li.active, .tabs .active',
+    tabs: '.tabs li',
   };
   const TICK = 1000;
 
@@ -37,6 +58,7 @@
   const textEncoder = new TextEncoder();
 
   function post(payload) {
+    if (stopped) return;
     try {
       window.postMessage(payload, location.origin);
     } catch { /* never let a hostile page break the probe */ }
@@ -56,6 +78,27 @@
     return element.offsetParent !== null;
   }
 
+  const boundLoadFrames = new WeakSet();
+  const boundShortcutDocs = new WeakSet();
+  function bindFrameShortcuts(frame) {
+    if (!boundLoadFrames.has(frame)) {
+      boundLoadFrames.add(frame);
+      frame.addEventListener('load', () => bindFrameShortcuts(frame), { signal: life.signal });
+    }
+    let frameDoc;
+    try { frameDoc = frame.contentDocument; } catch { return; }
+    if (!frameDoc || boundShortcutDocs.has(frameDoc)) return;
+    boundShortcutDocs.add(frameDoc);
+    try {
+      frameDoc.addEventListener('keydown', event => {
+        if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.code !== 'KeyK') return;
+        event.preventDefault();
+        event.stopPropagation();
+        post({ tag: QUICK_CONNECT_TOGGLE });
+      }, { capture: true, signal: life.signal });
+    } catch { /* cross-origin or torn-down iframe */ }
+  }
+
   function kokoFrames() {
     const frames = [];
     for (const frame of document.querySelectorAll('iframe')) {
@@ -63,6 +106,7 @@
       try { url = new URL(frame.src); } catch { continue; }
       if (url.origin !== location.origin || !KOKO_PATH.test(url.pathname)) continue;
       if (!rendered(frame)) continue;
+      bindFrameShortcuts(frame);
       frames.push(frame);
     }
     return frames;
@@ -110,10 +154,11 @@
 
   function inspectCurrent() {
     if (!LUNA_PATH.test(location.pathname)) return { state: fail('当前页面不是 Luna 终端。') };
+    // Bind Alt+K on every visible KoKo iframe even before split/single checks.
+    const frames = kokoFrames();
     // Inactive tabs keep their panes mounted, so only rendered ones count.
     const panes = [...document.querySelectorAll(SELECTORS.pane)].filter(rendered);
     if (panes.length > 1) return { state: fail('当前标签有分屏。') };
-    const frames = kokoFrames();
     if (!frames.length) return { state: fail('当前标签没有已连接的 SSH 终端。') };
     if (frames.length > 1) return { state: fail('当前标签的终端目标不明确。') };
     if (!document.querySelector(SELECTORS.batchInput)) return { state: fail('Luna 未启用当前标签的 SSH 命令发送。') };
@@ -394,6 +439,287 @@
     });
   }
 
+  // ---- Quick Connect: assets, native zTree connect & tab switching ---------
+  let assetsCache = { orgId: '', fetchedAt: 0, assets: [], total: 0, partial: false, key: '' };
+  let inFlightAssetsPromise = null;
+  let inFlightOrgId = '';
+
+  function readCookie(name) {
+    const prefix = name + '=';
+    for (const part of String(document.cookie || '').split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed.startsWith(prefix)) continue;
+      const raw = trimmed.slice(prefix.length);
+      try { return decodeURIComponent(raw); } catch { return raw; }
+    }
+    return '';
+  }
+
+  function currentOrgId() {
+    return readCookie('X-JMS-LUNA-ORG') || readCookie('X-JMS-ORG') || '';
+  }
+
+  function listOpenTabs() {
+    const tabs = [];
+    for (const li of document.querySelectorAll(SELECTORS.tabs)) {
+      const tabId = li.id || '';
+      const label = (li.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!tabId || !label) continue;
+      tabs.push({ tabId, label, active: li.classList.contains('active') });
+    }
+    return tabs;
+  }
+
+  function normalizeAsset(raw) {
+    if (!raw || typeof raw !== 'object' || !raw.id) return null;
+    return {
+      id: String(raw.id),
+      name: String(raw.name || ''),
+      address: String(raw.address || ''),
+      platform: String(raw.platform?.name || ''),
+      platformType: String(raw.type?.value || ''),
+      category: String(raw.category?.value || ''),
+      categoryLabel: String(raw.category?.label || ''),
+      typeLabel: String(raw.type?.label || ''),
+      nodes: Array.isArray(raw.nodes)
+        ? raw.nodes.map(node => String(node?.name || '')).filter(Boolean)
+        : [],
+      comment: String(raw.comment || ''),
+      orgId: String(raw.org_id || ''),
+      orgName: String(raw.org_name || ''),
+      isActive: raw.is_active !== false,
+      connectivity: String(raw.connectivity?.value || ''),
+    };
+  }
+
+  async function fetchAssetsPage(url, headers) {
+    const response = await fetch(url, { credentials: 'include', headers });
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return response.json();
+  }
+
+  async function fetchAssetList(orgId) {
+    if (inFlightAssetsPromise && inFlightOrgId === orgId) {
+      return inFlightAssetsPromise;
+    }
+    const headers = { Accept: 'application/json' };
+    if (orgId) headers['X-JMS-ORG'] = orgId;
+    inFlightOrgId = orgId;
+    const promise = (async () => {
+      const first = await fetchAssetsPage(`/api/v1/perms/users/self/assets/?limit=${ASSETS_PAGE_SIZE}&offset=0`, headers);
+      const firstRows = Array.isArray(first) ? first : (Array.isArray(first?.results) ? first.results : []);
+      const total = Array.isArray(first) ? firstRows.length : (Number.isFinite(first?.count) ? first.count : firstRows.length);
+      const rawAll = [...firstRows];
+
+      if (!Array.isArray(first) && rawAll.length < total && total <= ASSETS_MAX_CACHED) {
+        for (let page = 1; page < 5 && rawAll.length < total; page++) {
+          const offset = page * ASSETS_PAGE_SIZE;
+          const next = await fetchAssetsPage(`/api/v1/perms/users/self/assets/?limit=${ASSETS_PAGE_SIZE}&offset=${offset}`, headers);
+          const rows = Array.isArray(next?.results) ? next.results : [];
+          if (!rows.length) break;
+          rawAll.push(...rows);
+        }
+      }
+
+      const seenIds = new Set();
+      const assets = [];
+      for (const item of rawAll) {
+        const asset = normalizeAsset(item);
+        if (!asset || seenIds.has(asset.id)) continue;
+        seenIds.add(asset.id);
+        assets.push(asset);
+      }
+      const partial = total > assets.length;
+      const key = JSON.stringify([total, partial, assets]);
+      assetsCache = { orgId, fetchedAt: Date.now(), assets, total, partial, key };
+      return assetsCache;
+    })();
+    inFlightAssetsPromise = promise;
+    try {
+      return await promise;
+    } finally {
+      if (inFlightAssetsPromise === promise) {
+        inFlightAssetsPromise = null;
+        inFlightOrgId = '';
+      }
+    }
+  }
+
+  function prefetchAssets() {
+    if (stopped || document.hidden || !LUNA_PATH.test(location.pathname)) return;
+    const orgId = currentOrgId();
+    if (assetsCache.fetchedAt && assetsCache.orgId === orgId) return;
+    fetchAssetList(orgId).catch(() => {});
+  }
+
+  async function loadAssets({ force = false, search = '', requestId = null } = {}) {
+    if (stopped) return;
+    if (!LUNA_PATH.test(location.pathname)) {
+      post({ tag: ASSETS_RESULT, requestId, ok: false, reason: '当前页面不是 Luna 终端。' });
+      return;
+    }
+    const orgId = currentOrgId();
+    const headers = { Accept: 'application/json' };
+    if (orgId) headers['X-JMS-ORG'] = orgId;
+    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+
+    try {
+      if (trimmedSearch) {
+        const url = `/api/v1/perms/users/self/assets/?search=${encodeURIComponent(trimmedSearch)}&limit=50`;
+        const data = await fetchAssetsPage(url, headers);
+        const list = Array.isArray(data) ? data : (Array.isArray(data?.results) ? data.results : []);
+        const assets = list.map(normalizeAsset).filter(Boolean);
+        const total = Number.isFinite(data?.count) ? data.count : assets.length;
+        post({
+          tag: ASSETS_RESULT,
+          requestId,
+          ok: true,
+          mode: 'search',
+          assets,
+          total,
+          partial: total > assets.length,
+          openTabs: listOpenTabs(),
+        });
+        return;
+      }
+
+      if (!force && assetsCache.fetchedAt && assetsCache.orgId === orgId) {
+        const age = Date.now() - assetsCache.fetchedAt;
+        const cachedKey = assetsCache.key;
+        post({
+          tag: ASSETS_RESULT,
+          requestId,
+          ok: true,
+          mode: 'list',
+          assets: assetsCache.assets,
+          total: assetsCache.total,
+          partial: assetsCache.partial,
+          openTabs: listOpenTabs(),
+        });
+        if (age < ASSETS_CACHE_TTL_MS) return;
+        fetchAssetList(orgId).then(updated => {
+          if (updated.key === cachedKey) return;
+          post({
+            tag: ASSETS_RESULT,
+            requestId: null,
+            ok: true,
+            mode: 'list',
+            assets: updated.assets,
+            total: updated.total,
+            partial: updated.partial,
+            openTabs: listOpenTabs(),
+          });
+        }).catch(() => {});
+        return;
+      }
+
+      const loaded = await fetchAssetList(orgId);
+      post({
+        tag: ASSETS_RESULT,
+        requestId,
+        ok: true,
+        mode: 'list',
+        assets: loaded.assets,
+        total: loaded.total,
+        partial: loaded.partial,
+        openTabs: listOpenTabs(),
+      });
+    } catch (error) {
+      const status = error?.status;
+      const reason = status === 401 || status === 403
+        ? '当前登录会话已失效或无权读取资产列表，请刷新页面。'
+        : (status ? `读取资产列表失败（HTTP ${status}）。` : '读取资产列表失败，请检查网络连接。');
+      post({ tag: ASSETS_RESULT, requestId, ok: false, reason });
+    }
+  }
+
+  function connectAsset(asset) {
+    if (!LUNA_PATH.test(location.pathname)) {
+      post({ tag: ASSET_CONNECT_RESULT, ok: false, reason: '当前页面不是 Luna 终端。' });
+      return;
+    }
+    if (!asset || typeof asset.id !== 'string' || !asset.id) {
+      post({ tag: ASSET_CONNECT_RESULT, ok: false, reason: '无效的资产目标。' });
+      return;
+    }
+    if (asset.isActive === false) {
+      post({ tag: ASSET_CONNECT_RESULT, ok: false, reason: '该资产已禁用。' });
+      return;
+    }
+    const jq = window.$ || window.jQuery;
+    const tree = jq?.fn?.zTree?.getZTreeObj?.('AssetTree');
+    const onClick = tree?.setting?.callback?.onClick;
+    if (typeof onClick !== 'function') {
+      post({ tag: ASSET_CONNECT_RESULT, ok: false, reason: '当前 Luna 页面未找到资产树连接入口，请刷新页面。' });
+      return;
+    }
+
+    let existing = null;
+    try {
+      const byParam = typeof tree.getNodeByParam === 'function' ? tree.getNodeByParam('id', asset.id) : null;
+      if (byParam && !byParam.isParent) {
+        existing = byParam;
+      } else {
+        const all = typeof tree.transformToArray === 'function' ? tree.transformToArray(tree.getNodes?.() || []) : [];
+        existing = all.find(node => !node?.isParent && (node?.id === asset.id || node?.meta?.data?.id === asset.id)) || null;
+      }
+    } catch { /* ignore zTree lookup errors and fall back to synthetic node */ }
+
+    const node = existing || {
+      id: asset.id,
+      name: asset.name || '',
+      title: asset.address || asset.name || '',
+      isParent: false,
+      chkDisabled: false,
+      meta: {
+        type: 'asset',
+        data: {
+          id: asset.id,
+          name: asset.name || '',
+          address: asset.address || '',
+          platform_type: asset.platformType || '',
+          category: asset.category || '',
+        },
+      },
+    };
+
+    try {
+      onClick(null, 'AssetTree', node, 1);
+      post({ tag: ASSET_CONNECT_RESULT, ok: true, assetId: asset.id, name: asset.name || '' });
+    } catch {
+      post({ tag: ASSET_CONNECT_RESULT, ok: false, reason: '触发 Luna 连接失败，请从左侧资产树手动连接。' });
+    }
+  }
+
+  function activateTab(tabId) {
+    if (!LUNA_PATH.test(location.pathname) || typeof tabId !== 'string' || !tabId) {
+      post({ tag: TAB_ACTIVATE_RESULT, ok: false, reason: '无法切换目标标签页。' });
+      return;
+    }
+    const tabs = [...document.querySelectorAll(SELECTORS.tabs)];
+    const target = tabs.find(li => li.id === tabId);
+    if (!target) {
+      post({ tag: TAB_ACTIVATE_RESULT, ok: false, reason: '目标标签页已关闭。' });
+      return;
+    }
+    const trigger = target.querySelector('button, a') || target;
+    trigger.click();
+    schedule();
+    post({ tag: TAB_ACTIVATE_RESULT, ok: true, tabId });
+  }
+
+  function focusActiveTerminal() {
+    const frames = kokoFrames();
+    if (frames.length !== 1) return;
+    try {
+      frames[0].contentWindow?.postMessage({ name: 'FOCUS' }, location.origin);
+    } catch { /* ignore */ }
+  }
+
   // The socket can close without Luna or the DOM changing at all, so its own
   // events are the only trustworthy close signal.
   let boundSocket = null;
@@ -401,12 +727,13 @@
     const socket = connection?.socket;
     if (!socket || socket === boundSocket || typeof socket.addEventListener !== 'function') return;
     boundSocket = socket;
-    for (const type of ['open', 'close', 'error']) socket.addEventListener(type, schedule);
+    for (const type of ['open', 'close', 'error']) socket.addEventListener(type, schedule, { signal: life.signal });
   }
 
   let timer = 0;
   let last = '';
   function publish(state) {
+    if (stopped) return;
     const key = JSON.stringify(state);
     if (key === last) return;
     last = key;
@@ -416,6 +743,7 @@
   }
 
   function run() {
+    if (stopped) return;
     if (rec && (!rec.connection.socket || rec.connection.socket.readyState !== 1)) {
       stopRecording('disconnected');
     }
@@ -427,7 +755,7 @@
   }
 
   function schedule() {
-    if (timer) return;
+    if (stopped || timer) return;
     timer = setTimeout(() => { timer = 0; run(); }, 80);
   }
 
@@ -444,42 +772,78 @@
   });
 
   function start() {
+    if (stopped) return;
     observer.observe(document.documentElement, {
       childList: true, subtree: true,
       attributes: true, attributeFilter: ['class', 'hidden', 'style', 'src'],
     });
-    for (const type of ['focusin', 'pointerdown', 'pageshow']) {
-      addEventListener(type, schedule, { capture: true, passive: true });
-    }
-    addEventListener('popstate', schedule);
-    addEventListener('hashchange', schedule);
-    addEventListener('online', schedule);
-    addEventListener('offline', schedule);
-    document.addEventListener('visibilitychange', schedule);
+    const onActivity = event => {
+      if (event.target instanceof Element && event.target.closest(SELECTORS.host)) return;
+      schedule();
+    };
+    addEventListener('focusin', onActivity, { capture: true, passive: true, signal: life.signal });
+    addEventListener('pointerdown', onActivity, { capture: true, passive: true, signal: life.signal });
+    addEventListener('pageshow', schedule, { capture: true, passive: true, signal: life.signal });
+    addEventListener('popstate', schedule, { signal: life.signal });
+    addEventListener('hashchange', schedule, { signal: life.signal });
+    addEventListener('online', schedule, { signal: life.signal });
+    addEventListener('offline', schedule, { signal: life.signal });
+    document.addEventListener('visibilitychange', schedule, { signal: life.signal });
     // Structural properties such as readyState change without any event, so a
     // cheap in-page tick backs the observer up. It costs no IPC and does not
     // wake the service worker.
-    setInterval(() => { if (!document.hidden) run(); }, TICK);
+    tickTimer = setInterval(() => { if (!document.hidden) run(); }, TICK);
+    if (LUNA_PATH.test(location.pathname)) prefetchTimer = setTimeout(prefetchAssets, 1200);
     run();
   }
 
   addEventListener('message', event => {
-    if (event.source !== window || event.origin !== location.origin) return;
+    if (stopped || event.source !== window || event.origin !== location.origin) return;
     const tag = event.data?.tag;
     if (tag === REQUEST) { run(); return; }
     if (tag === RECORD_START) { startRecording(event.data?.target ?? null); return; }
     if (tag === RECORD_STOP) { stopRecording('user'); return; }
     if (tag === RECORD_DUMP) { dumpBuffer(event.data?.target ?? null); return; }
-    if (tag === RECORD_QUERY) { emitRecordState(); }
-  });
+    if (tag === RECORD_QUERY) { emitRecordState(); return; }
+    if (tag === ASSETS_LOAD) { loadAssets(event.data || {}); return; }
+    if (tag === ASSET_CONNECT) { connectAsset(event.data?.asset ?? null); return; }
+    if (tag === TAB_ACTIVATE) { activateTab(event.data?.tabId ?? ''); return; }
+    if (tag === FOCUS_TERMINAL) { focusActiveTerminal(); }
+  }, { signal: life.signal });
+
+  function teardown() {
+    if (stopped) return;
+    stopped = true;
+    life.abort();
+    observer.disconnect();
+    if (timer) { clearTimeout(timer); timer = 0; }
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
+    if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = 0; }
+    if (rec) {
+      const active = rec;
+      rec = null;
+      if (active.statsTimer) clearInterval(active.statsTimer);
+      if (active.terminal && active.wrappedWrite && active.terminal.write === active.wrappedWrite) {
+        active.terminal.write = active.origWrite;
+      }
+      if (active.socket && typeof active.socket.removeEventListener === 'function') {
+        if (active.onSocketMessage) active.socket.removeEventListener('message', active.onSocketMessage);
+        if (active.onSocketClose) active.socket.removeEventListener('close', active.onSocketClose);
+      }
+    }
+    if (window.__lunaQuickSample === sample) delete window.__lunaQuickSample;
+    if (window.__lunaQuickProbeTeardown === teardown) delete window.__lunaQuickProbeTeardown;
+  }
 
   // Called by lunaOperation before every delivery so the token it compares is
   // the same one the bar displayed.
   window.__lunaQuickSample = sample;
+  window.__lunaQuickProbeTeardown = teardown;
   window.__lunaQuickProbeReady = true;
+  window.__lunaQuickProbeGen = (Number(window.__lunaQuickProbeGen) || 0) + 1;
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
+    document.addEventListener('DOMContentLoaded', start, { once: true, signal: life.signal });
   } else {
     start();
   }

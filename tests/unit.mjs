@@ -12,6 +12,14 @@ import {
   redactOutput,
   sanitizeLabel,
 } from '../extension/recording.js';
+import {
+  buildSyntheticTreeNode,
+  filterAssets,
+  matchOpenTab,
+  normalizeAsset,
+  scoreAsset,
+  scoreToken,
+} from '../extension/quick-connect.js';
 
 const sources = [
   { revision: 'r1', library: { sourceId: 'ops', groups: [
@@ -43,15 +51,21 @@ const colliding = buildCatalog([
 ]);
 assert.notEqual(colliding.groups[0].commands[0].key, colliding.groups[1].commands[0].key);
 
-// Case-insensitive over both the label and the command body.
+// Case-insensitive over the label, command body, and group name.
 assert.deepEqual(filterCatalog(catalog, '拉取').groups.flatMap(g => g.commands.map(c => c.name)), ['拉取代码']);
 assert.deepEqual(filterCatalog(catalog, 'GIT PULL').groups.flatMap(g => g.commands.map(c => c.name)), ['拉取代码']);
 assert.deepEqual(filterCatalog(catalog, 'mysql').groups.flatMap(g => g.commands.map(c => c.name)), ['主库写入', '只读']);
+const byGroup = filterCatalog(catalog, '发布');
+assert.deepEqual(byGroup.groups.flatMap(g => g.commands.map(c => c.name)), ['拉取代码']);
+assert.equal(byGroup.total, 1);
+assert.deepEqual(filterCatalog(catalog, 'Local').groups.flatMap(g => g.commands.map(c => c.name)), ['pwd']);
 assert.equal(filterCatalog(catalog, 'zzz').groups.length, 0);
 assert.equal(filterCatalog(catalog, '   ').groups.length, 3);
 
 // The status line is single-line and never reflows the bar.
 assert.deepEqual(statusText({ feedback: 'x', reason: 'y', loading: true, executing: true }), { level: 'error', text: 'x' });
+assert.deepEqual(statusText({ feedback: '已保存', feedbackLevel: 'ok', reason: 'y' }), { level: 'ok', text: '已保存' });
+assert.deepEqual(statusText({ saving: true, executing: true }), { level: 'busy', text: '正在保存终端输出…' });
 assert.deepEqual(statusText({ reason: '当前标签有分屏。', loading: false, executing: false }), { level: 'error', text: '当前标签有分屏。' });
 assert.equal(statusText({ loading: true }).text, '');
 assert.equal(statusText({}).text, '');
@@ -175,4 +189,86 @@ assert.equal(preparedRaw.filename, 'sshpad-db-01-20261204-173005.ansi');
 assert.equal(preparedRaw.content, '\x1b[31mERR\x1b[0m\r\n');
 assert.deepEqual(normalizeRecordingSettings(undefined), { dirName: null, cleanAnsi: true, redactSecrets: false });
 
-console.log('Unit checks passed: catalog, filtering, status, empty states, credential detection and redaction, ordering, export, and recording utilities.');
+// Quick Connect: normalization, multi-token fuzzy scoring, recency & open-tab matching.
+const rawProdDb = {
+  id: 'uuid-db-1',
+  name: 'prod-db-01',
+  address: '10.2.1.25',
+  platform: { id: 1, name: 'Linux' },
+  type: { value: 'linux', label: 'Linux' },
+  category: { value: 'host', label: 'Host' },
+  nodes: [{ id: 'n1', name: 'Production / Core' }],
+  comment: 'primary mysql master',
+  org_id: 'org-1',
+  org_name: 'Default',
+  is_active: true,
+  connectivity: { value: 'ok', label: 'OK' },
+};
+const normDb = normalizeAsset(rawProdDb);
+assert.equal(normDb.id, 'uuid-db-1');
+assert.equal(normDb.platform, 'Linux');
+assert.equal(normDb.platformType, 'linux');
+assert.deepEqual(normDb.nodes, ['Production / Core']);
+assert.equal(normalizeAsset({ name: 'missing-id' }), null);
+
+assert(scoreToken('prod', 'prod-db-01') > scoreToken('db', 'prod-db-01'));
+assert(scoreToken('db', 'prod-db-01') > scoreToken('pddb', 'prod-db-01'));
+assert.equal(scoreToken('xyz', 'prod-db-01'), 0);
+
+const assetPool = [
+  normDb,
+  normalizeAsset({
+    id: 'uuid-web-1',
+    name: 'web-1',
+    address: '10.2.2.10',
+    nodes: [{ id: 'n2', name: 'Production / Web' }],
+    comment: 'frontend',
+    is_active: true,
+  }),
+  normalizeAsset({
+    id: 'uuid-web-10',
+    name: 'web-10',
+    address: '10.2.2.11',
+    nodes: [{ id: 'n2', name: 'Production / Web' }],
+    comment: 'frontend',
+    is_active: true,
+  }),
+  normalizeAsset({
+    id: 'uuid-off-1',
+    name: 'prod-db-legacy',
+    address: '10.2.1.99',
+    nodes: [{ id: 'n3', name: 'Archive' }],
+    comment: 'disabled',
+    is_active: false,
+  }),
+];
+
+assert.deepEqual(
+  filterAssets(assetPool, '', { recentIds: ['uuid-web-10', 'uuid-db-1'] }).map(a => a.id),
+  ['uuid-web-10', 'uuid-db-1', 'uuid-web-1', 'uuid-off-1'],
+);
+assert.deepEqual(
+  filterAssets(assetPool, 'prod 10.2.1').map(a => a.id),
+  ['uuid-db-1', 'uuid-off-1'],
+);
+assert.deepEqual(
+  filterAssets(assetPool, 'pddb 25').map(a => a.id),
+  ['uuid-db-1'],
+);
+assert.equal(scoreAsset(normDb, 'prod db') > scoreAsset(assetPool[3], 'prod db'), true);
+
+const synthetic = buildSyntheticTreeNode(normDb);
+assert.equal(synthetic.id, 'uuid-db-1');
+assert.equal(synthetic.isParent, false);
+assert.equal(synthetic.meta.type, 'asset');
+assert.equal(synthetic.meta.data.id, 'uuid-db-1');
+assert.equal(synthetic.meta.data.platform_type, 'linux');
+
+const openTabs = [
+  { tabId: 'View_A', label: 'web-1', active: true },
+  { tabId: 'View_B', label: 'prod-db-01', active: false },
+];
+assert.equal(matchOpenTab(assetPool[1], openTabs)?.tabId, 'View_A');
+assert.equal(matchOpenTab(assetPool[2], openTabs), null);
+
+console.log('Unit checks passed: catalog, filtering, status, empty states, credential detection and redaction, ordering, export, recording utilities, and quick-connect.');

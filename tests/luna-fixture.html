@@ -55,4 +55,33 @@
     pane.id = 'extra-pane';
     windows.querySelector('.window.active .view').append(pane);
   };
+  window.connectedAssets = [];
+  window.$ = {
+    fn: {
+      zTree: {
+        getZTreeObj(id) {
+          if (id !== 'AssetTree') return null;
+          return {
+            getNodes() { return []; },
+            transformToArray(nodes) { return nodes || []; },
+            setting: {
+              callback: {
+                onClick(event, treeId, treeNode, clickFlag) {
+                  window.connectedAssets.push({
+                    treeId,
+                    clickFlag,
+                    id: treeNode?.id ?? null,
+                    name: treeNode?.name ?? null,
+                    isParent: Boolean(treeNode?.isParent),
+                    metaType: treeNode?.meta?.type ?? null,
+                    metaDataId: treeNode?.meta?.data?.id ?? null,
+                  });
+                },
+              },
+            },
+          };
+        },
+      },
+    },
+  };
 </script>

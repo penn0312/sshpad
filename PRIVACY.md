@@ -7,11 +7,12 @@ Last updated: 2026-12-04
 **sshpad** 是一款纯本地运行的 Chrome 扩展，不收集、不上传、不共享任何用户数据。
 
 ### 1. 数据收集与网络传输
-- 本扩展**不收集任何个人身份信息、浏览历史或使用统计**；终端输出内容仅在您主动点击「录制」或「导出终端缓冲」时于本地内存中临时收集，并在保存后立即释放，**绝不上传或经过任何外部服务器**。
-- 本扩展**不发起任何外部网络请求**，不包含第三方统计、广告、遥测脚本，也不加载任何远程代码。
+- 本扩展**不收集任何个人身份信息、浏览历史或使用统计**；终端输出内容仅在您主动点击「录制」或「导出终端缓冲」时于本地内存中临时收集，若弹出保存窗口则临时缓存在扩展自身域 IndexedDB（`sshpad-pending-saves`）中，并在保存完成或关闭弹窗后立即清理，**绝不上传或经过任何外部服务器**。
+- 本扩展**不发起任何外部网络请求**，不包含第三方统计、广告、遥测脚本，也不加载任何远程代码；在您已授权的 Luna 页面中，「快捷连接终端」仅复用当前已登录会话向该 JumpServer 同源接口（`/api/v1/perms/users/self/assets/`）只读预加载或查询您有权限访问的资产列表。
 
 ### 2. 本地数据存储
 - 您添加的授权站点地址、命令库、分组配置、排序、编辑记录与录制偏好均仅保存在浏览器本地的 `chrome.storage.local` 中。
+- 命令栏分组折叠状态与快捷连接的最近资产 ID 列表仅以不透明 ID 形式保存在当前 JumpServer 页面域的 `localStorage` 中，不包含密码、凭据或命令正文。
 - 如您在设置页或保存弹窗中选择了「固定保存目录」，对应的目录句柄（`FileSystemDirectoryHandle`）仅存储在扩展自身域的 IndexedDB（`sshpad-fs`）中，网页脚本无法访问。
 - 扩展将 `chrome.storage.local` 的访问级别设置为 `TRUSTED_CONTEXTS`，网页端的内容脚本无法直接读取原始存储数据。
 - 录制的终端输出仅写入您显式授权的本地目录或通过浏览器的本地下载保存为文件。
@@ -33,8 +34,9 @@ https://github.com/penn0312/sshpad
 **sshpad** is a strictly local Chrome extension. It does not collect, transmit, sell, or share any user data.
 
 ### 1. Data Collection & Network Activity
-- sshpad **does not collect** any personally identifiable information, browsing history, or analytics/telemetry data. Terminal output is captured in local memory strictly when you explicitly click Record or Export Buffer, and is released once saved—it is **never transmitted to any external server**.
-- sshpad makes **zero external network requests**, includes no third-party trackers or ads, and loads no remote code.
+- sshpad **does not collect** any personally identifiable information, browsing history, or analytics/telemetry data. Terminal output is captured in local memory strictly when you explicitly click Record or Export Buffer; when a save popup is needed, it is temporarily cached in the extension's own IndexedDB (`sshpad-pending-saves`) and deleted immediately once saved or when the popup closes—it is **never transmitted to any external server**.
+- sshpad makes **zero external network requests**, includes no third-party trackers or ads, and loads no remote code. On user-authorized Luna pages, Quick Connect preloads or queries only the authorized JumpServer origin's own `/api/v1/perms/users/self/assets/` endpoint using your existing logged-in session to list your permitted assets.
+- Collapsed group states and recent Quick Connect asset IDs are stored locally in the JumpServer page's `localStorage` as opaque IDs without secrets or command contents.
 
 ### 2. Local Storage
 - Your authorized JumpServer site origins, command libraries, group selections, ordering, local edits, and recording preferences are stored exclusively on your device using `chrome.storage.local`.

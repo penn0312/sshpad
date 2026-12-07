@@ -175,6 +175,99 @@
       .groups { padding-inline-end: 8px; }
       .tools { margin-inline-start: auto; }
     }
+
+    .qc-btn { gap: 4px; padding: 3px 7px; font-size: 11px; white-space: nowrap; }
+    .qc-backdrop {
+      position: fixed; inset: 0; z-index: 2147483647;
+      display: flex; align-items: flex-start; justify-content: center;
+      padding: min(12vh, 88px) 16px 24px;
+      background: rgb(8 12 18 / .62);
+    }
+    .qc-dialog {
+      width: min(600px, 100%); max-height: min(72vh, 520px);
+      display: flex; flex-direction: column;
+      background: var(--bg); color: var(--text);
+      border: 1px solid var(--btn-line); border-radius: 10px;
+      box-shadow: 0 20px 48px rgb(0 0 0 / .55); overflow: hidden;
+      contain: layout style paint;
+    }
+    .qc-head {
+      display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+      border-bottom: 1px solid var(--line); background: var(--sunken);
+    }
+    .qc-head svg {
+      width: 15px; height: 15px; flex: none; color: var(--muted);
+      fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+    }
+    .qc-input {
+      flex: 1 1 auto; min-width: 0; border: 0; outline: none; background: transparent;
+      color: var(--text); font: 14px/1.4 system-ui, -apple-system, sans-serif;
+      -webkit-appearance: none; appearance: none;
+    }
+    .qc-input::placeholder { color: var(--muted); }
+    .qc-refresh { padding: 3px 7px; font-size: 11px; flex: none; }
+    .qc-kbd {
+      flex: none; padding: 1px 5px; border-radius: 4px;
+      border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+      font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .qc-list {
+      flex: 1 1 auto; overflow: auto; padding: 6px;
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .qc-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 7px 10px; border-radius: 6px; border: 1px solid transparent;
+      cursor: pointer; user-select: none;
+    }
+    .qc-item:hover { background: color-mix(in srgb, var(--btn) 65%, transparent); }
+    .qc-item[aria-selected="true"] {
+      background: color-mix(in srgb, var(--accent) 18%, var(--btn));
+      border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+    }
+    .qc-item[data-disabled="true"] { opacity: .55; }
+    .qc-main { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; }
+    .qc-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .qc-name {
+      font-weight: 600; font-size: 13px; color: var(--text);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .qc-addr {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: var(--accent); flex: none;
+    }
+    .qc-sub {
+      font-size: 11px; color: var(--muted);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .qc-tags { display: flex; align-items: center; gap: 6px; flex: none; }
+    .qc-badge {
+      font-size: 10px; padding: 1px 6px; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+    }
+    .qc-badge[data-kind="recent"] {
+      border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+      color: var(--accent);
+    }
+    .qc-badge[data-kind="disabled"] {
+      border-color: color-mix(in srgb, var(--warn) 45%, var(--line));
+      color: var(--warn);
+    }
+    .qc-switch {
+      padding: 2px 8px; font-size: 11px;
+      border-color: color-mix(in srgb, var(--ok) 55%, var(--btn-line));
+      color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--btn));
+    }
+    .qc-empty, .qc-error {
+      padding: 22px 12px; text-align: center; color: var(--muted); font-size: 12px;
+    }
+    .qc-error { color: var(--warn); }
+    .qc-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 12px; border-top: 1px solid var(--line); background: var(--sunken);
+      color: var(--muted); font-size: 11px;
+    }
+    .qc-foot-warn { color: var(--warn); }
   `);
   shadow.adoptedStyleSheets = [sheet];
 
@@ -199,9 +292,22 @@
     ['path', { d: 'M8 2.5v7M5.2 6.8 8 9.6l2.8-2.8' }],
     ['path', { d: 'M3 11.5v1.8a.7.7 0 0 0 .7.7h8.6a.7.7 0 0 0 .7-.7v-1.8' }],
   ];
+  const CONNECT_ICON = [
+    ['path', { d: 'M3 4.5 6.5 8 3 11.5M8.5 11.5H13' }],
+  ];
 
   const tools = document.createElement('span');
   tools.className = 'tools';
+
+  const connectBtn = document.createElement('button');
+  connectBtn.type = 'button';
+  connectBtn.className = 'icon qc-btn';
+  connectBtn.dataset.role = 'quick-connect';
+  const connectLabel = document.createElement('span');
+  connectLabel.textContent = '连接';
+  connectBtn.append(icon(CONNECT_ICON), connectLabel);
+  connectBtn.title = '快捷连接终端（Alt+K）';
+  connectBtn.setAttribute('aria-label', '快捷连接终端');
 
   const recordBtn = document.createElement('button');
   recordBtn.type = 'button';
@@ -233,7 +339,7 @@
   retrySaveBtn.setAttribute('aria-label', '保存待保存的录制');
   retrySaveBtn.hidden = true;
 
-  tools.append(recordBtn, dumpBtn, retrySaveBtn);
+  tools.append(connectBtn, recordBtn, dumpBtn, retrySaveBtn);
 
   const search = document.createElement('input');
   search.type = 'search';
@@ -281,7 +387,50 @@
   notice.className = 'status';
   notice.setAttribute('role', 'status');
 
-  shadow.append(bar, notice);
+  const qcBackdrop = document.createElement('div');
+  qcBackdrop.className = 'qc-backdrop';
+  qcBackdrop.hidden = true;
+
+  const qcDialog = document.createElement('div');
+  qcDialog.className = 'qc-dialog';
+  qcDialog.setAttribute('role', 'dialog');
+  qcDialog.setAttribute('aria-modal', 'true');
+  qcDialog.setAttribute('aria-label', '快捷连接终端');
+
+  const qcHead = document.createElement('div');
+  qcHead.className = 'qc-head';
+  const qcInput = document.createElement('input');
+  qcInput.type = 'search';
+  qcInput.className = 'qc-input';
+  qcInput.placeholder = '搜索主机名、IP、分组或备注…（空格多词）';
+  qcInput.setAttribute('aria-label', '搜索终端资产');
+  const qcRefreshBtn = document.createElement('button');
+  qcRefreshBtn.type = 'button';
+  qcRefreshBtn.className = 'icon qc-refresh';
+  qcRefreshBtn.textContent = '刷新';
+  qcRefreshBtn.title = '刷新资产列表';
+  qcRefreshBtn.setAttribute('aria-label', '刷新资产列表');
+  const qcEscKbd = document.createElement('kbd');
+  qcEscKbd.className = 'qc-kbd';
+  qcEscKbd.textContent = 'Esc';
+  qcHead.append(icon(SEARCH_ICON), qcInput, qcRefreshBtn, qcEscKbd);
+
+  const qcList = document.createElement('div');
+  qcList.className = 'qc-list';
+  qcList.setAttribute('role', 'listbox');
+  qcList.setAttribute('aria-label', '终端资产列表');
+
+  const qcFoot = document.createElement('div');
+  qcFoot.className = 'qc-foot';
+  const qcHint = document.createElement('span');
+  qcHint.textContent = '↑↓ 选择 · Enter 连接 · Esc 关闭';
+  const qcCount = document.createElement('span');
+  qcFoot.append(qcHint, qcCount);
+
+  qcDialog.append(qcHead, qcList, qcFoot);
+  qcBackdrop.append(qcDialog);
+
+  shadow.append(bar, notice, qcBackdrop);
 
   let detached = false;
   let catalog = { groups: [], total: 0 };
@@ -305,6 +454,36 @@
   let pendingStopResolver = null;
   let pendingDumpResolver = null;
   let stopHandledManually = false;
+
+  // Quick Connect modal state.
+  const RECENT_KEY = 'sshpad:recent-assets';
+  let recentAssets = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    if (Array.isArray(saved)) recentAssets = saved.map(String).filter(Boolean).slice(0, 20);
+  } catch { /* ignore */ }
+  function rememberRecentAsset(id) {
+    if (!id) return;
+    recentAssets = [id, ...recentAssets.filter(item => item !== id)].slice(0, 20);
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentAssets)); } catch { /* ignore */ }
+  }
+  let qcOpen = false;
+  let qcAssets = [];
+  let qcSearchAssets = [];
+  let qcFiltered = [];
+  let qcOpenTabs = [];
+  let qcTotal = 0;
+  let qcPartial = false;
+  let qcLoading = false;
+  let qcError = '';
+  let qcSelectedIndex = 0;
+  let qcRequestSeq = 0;
+  let qcPendingListRequestId = 0;
+  let qcPendingSearchRequestId = 0;
+  let qcSearchTimer = 0;
+  let qcLastRenderFingerprint = '';
+  let lastShortcutAt = 0;
+  let lastShortcutSource = '';
 
   // Folded groups survive reloads. Only opaque group ids are stored, in the
   // page's own localStorage, so nothing sensitive is exposed to the page.
@@ -445,6 +624,9 @@
     if (catalogTimer) { clearTimeout(catalogTimer); catalogTimer = 0; }
     if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = 0; }
     if (recordingTickTimer) { clearInterval(recordingTickTimer); recordingTickTimer = 0; }
+    if (qcSearchTimer) { clearTimeout(qcSearchTimer); qcSearchTimer = 0; }
+    qcOpen = false;
+    qcBackdrop.hidden = true;
     disarm();
   }
 
@@ -649,7 +831,8 @@
     const groups = [];
     let total = 0;
     for (const group of catalog.groups) {
-      const commands = group.commands.filter(entry =>
+      const groupHit = String(group.name || '').toLowerCase().includes(needle);
+      const commands = groupHit ? group.commands : group.commands.filter(entry =>
         entry.name.toLowerCase().includes(needle) ||
         entry.command.toLowerCase().includes(needle));
       if (!commands.length) continue;
@@ -891,6 +1074,385 @@
     saveWithPicker({ pickerPromise, payload: unsavedRecording });
   });
 
+  // ---- Quick Connect fuzzy search & palette -------------------------------
+  // Mirrored from quick-connect.js so bar.js stays import-free.
+  function qcScoreToken(token, text) {
+    if (!token || !text) return 0;
+    const hay = String(text).toLowerCase();
+    const needle = String(token).toLowerCase();
+    if (!hay || !needle) return 0;
+    if (hay === needle) return 120;
+    if (hay.startsWith(needle)) return 95;
+    const idx = hay.indexOf(needle);
+    if (idx !== -1) {
+      if (idx > 0 && /[-_./:\s]/.test(hay[idx - 1])) return 80;
+      return 65;
+    }
+    if (/^[0-9.:]+$/.test(needle) && /[.:]/.test(needle)) return 0;
+    let qi = 0;
+    let first = -1;
+    let prev = -2;
+    let consecutive = 0;
+    for (let i = 0; i < hay.length && qi < needle.length; i++) {
+      if (hay[i] !== needle[qi]) continue;
+      if (first === -1) first = i;
+      if (i === prev + 1) consecutive++;
+      prev = i;
+      qi++;
+    }
+    if (qi < needle.length) return 0;
+    const span = prev - first + 1;
+    const compactness = needle.length / Math.max(span, 1);
+    const consecutiveBonus = Math.min(20, (consecutive / Math.max(needle.length - 1, 1)) * 20);
+    const earlyBonus = Math.max(0, 10 - first * 0.5);
+    return Math.min(55, Math.max(20, Math.round(20 + compactness * 15 + consecutiveBonus + earlyBonus)));
+  }
+
+  function prepareQcAssets(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map(asset => ({
+      ...asset,
+      _name: String(asset.name || '').toLowerCase(),
+      _addr: String(asset.address || '').toLowerCase(),
+      _nodes: Array.isArray(asset.nodes) ? asset.nodes.join(' ').toLowerCase() : '',
+      _comment: String(asset.comment || '').toLowerCase(),
+      _platform: String(asset.platform || asset.typeLabel || '').toLowerCase(),
+    }));
+  }
+
+  function qcScoreAsset(asset, query, recentRankMap) {
+    if (!asset) return 0;
+    const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const recentRank = recentRankMap.get(asset.id);
+    if (!tokens.length) {
+      if (recentRank !== undefined) return 1000 - recentRank;
+      return asset.isActive === false ? 1 : 10;
+    }
+    const fields = [
+      [asset._name ?? asset.name, 1.4],
+      [asset._addr ?? asset.address, 1.3],
+      [asset._nodes ?? (Array.isArray(asset.nodes) ? asset.nodes.join(' ') : ''), 0.9],
+      [asset._comment ?? asset.comment, 0.8],
+      [asset._platform ?? (asset.platform || asset.typeLabel || ''), 0.6],
+    ];
+    let total = 0;
+    for (const token of tokens) {
+      let best = 0;
+      for (const [value, weight] of fields) {
+        if (!value) continue;
+        const score = qcScoreToken(token, value) * weight;
+        if (score > best) best = score;
+      }
+      if (best <= 0) return 0;
+      total += best;
+    }
+    if (recentRank !== undefined) total += 15;
+    if (asset.isActive === false) total = Math.max(1, total - 40);
+    return total;
+  }
+
+  function qcFilterAssets(assets, query, limit = 50) {
+    const recentRankMap = new Map();
+    recentAssets.forEach((id, index) => {
+      if (id && !recentRankMap.has(id)) recentRankMap.set(id, index);
+    });
+    const scored = [];
+    for (const asset of assets || []) {
+      const score = qcScoreAsset(asset, query, recentRankMap);
+      if (score <= 0) continue;
+      const rank = recentRankMap.get(asset.id);
+      scored.push({ asset, score, rank: rank === undefined ? Number.MAX_SAFE_INTEGER : rank });
+    }
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      return String(a.asset.name || '').localeCompare(String(b.asset.name || ''));
+    });
+    return scored.slice(0, limit).map(item => item.asset);
+  }
+
+  function qcMatchOpenTab(asset) {
+    if (!asset || !qcOpenTabs.length) return null;
+    const target = String(asset.name || '').replace(/\s+/g, ' ').trim();
+    if (!target) return null;
+    for (const tab of qcOpenTabs) {
+      const label = String(tab?.label || '').replace(/\s+/g, ' ').trim();
+      if (label && label === target) return tab;
+    }
+    return null;
+  }
+
+  function qcMergedPool() {
+    const trimmed = qcInput.value.trim();
+    if (!trimmed || !qcPartial || !qcSearchAssets.length) return qcAssets;
+    const seen = new Set();
+    const merged = [];
+    for (const item of [...qcAssets, ...qcSearchAssets]) {
+      if (!item || seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    return merged;
+  }
+
+  function setQcSelectedIndex(nextIndex) {
+    if (!qcFiltered.length) return;
+    const bounded = ((nextIndex % qcFiltered.length) + qcFiltered.length) % qcFiltered.length;
+    if (bounded === qcSelectedIndex) return;
+    const prevEl = qcList.children[qcSelectedIndex];
+    if (prevEl?.classList?.contains('qc-item')) prevEl.setAttribute('aria-selected', 'false');
+    qcSelectedIndex = bounded;
+    const nextEl = qcList.children[qcSelectedIndex];
+    if (nextEl?.classList?.contains('qc-item')) {
+      nextEl.setAttribute('aria-selected', 'true');
+      if (typeof nextEl.scrollIntoView === 'function') nextEl.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function renderQuickConnect() {
+    if (!qcOpen) return;
+    const query = qcInput.value;
+    const trimmed = query.trim();
+    const recentSet = new Set(recentAssets);
+    qcFiltered = qcFilterAssets(qcMergedPool(), query, 50);
+    if (qcSelectedIndex >= qcFiltered.length) qcSelectedIndex = Math.max(0, qcFiltered.length - 1);
+    if (qcSelectedIndex < 0) qcSelectedIndex = 0;
+
+    qcCount.className = qcError && qcFiltered.length ? 'qc-foot-warn' : '';
+    if (qcError && qcFiltered.length) {
+      qcCount.textContent = qcError;
+    } else if (qcTotal > 0) {
+      qcCount.textContent = `显示 ${qcFiltered.length} / ${qcTotal} 台` + (qcLoading ? '（加载中…）' : '');
+    } else {
+      qcCount.textContent = qcLoading ? '加载中…' : '0 台资产';
+    }
+
+    const openMatches = qcFiltered.map(asset => qcMatchOpenTab(asset));
+    const fingerprint = JSON.stringify([
+      trimmed,
+      qcLoading && !qcFiltered.length,
+      qcError && !qcFiltered.length ? qcError : '',
+      qcFiltered.map(asset => [asset.id, asset.isActive !== false]),
+      openMatches.map(tab => tab?.tabId || ''),
+      trimmed ? [] : recentAssets,
+    ]);
+    if (fingerprint === qcLastRenderFingerprint) return;
+    qcLastRenderFingerprint = fingerprint;
+
+    if (qcError && !qcFiltered.length) {
+      const err = document.createElement('div');
+      err.className = 'qc-error';
+      err.textContent = qcError;
+      qcList.replaceChildren(err);
+    } else if (qcLoading && !qcFiltered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'qc-empty';
+      empty.textContent = '正在加载有权限的终端资产…';
+      qcList.replaceChildren(empty);
+    } else if (!qcFiltered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'qc-empty';
+      empty.textContent = trimmed ? '没有匹配的终端资产。' : '当前组织下没有可连接的资产。';
+      qcList.replaceChildren(empty);
+    } else {
+      const frag = document.createDocumentFragment();
+      qcFiltered.forEach((asset, index) => {
+        const item = document.createElement('div');
+        item.className = 'qc-item';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', index === qcSelectedIndex ? 'true' : 'false');
+        if (asset.isActive === false) item.dataset.disabled = 'true';
+
+        const main = document.createElement('div');
+        main.className = 'qc-main';
+        const row = document.createElement('div');
+        row.className = 'qc-row';
+        const name = document.createElement('span');
+        name.className = 'qc-name';
+        name.textContent = asset.name || asset.address || asset.id;
+        row.append(name);
+        if (asset.address && asset.address !== asset.name) {
+          const addr = document.createElement('span');
+          addr.className = 'qc-addr';
+          addr.textContent = asset.address;
+          row.append(addr);
+        }
+        main.append(row);
+
+        const subParts = [];
+        if (Array.isArray(asset.nodes) && asset.nodes.length) subParts.push(asset.nodes.join(' / '));
+        if (asset.platform || asset.typeLabel) subParts.push(asset.platform || asset.typeLabel);
+        if (asset.comment) subParts.push(asset.comment);
+        if (subParts.length) {
+          const sub = document.createElement('div');
+          sub.className = 'qc-sub';
+          sub.textContent = subParts.join(' · ');
+          main.append(sub);
+        }
+
+        const tags = document.createElement('div');
+        tags.className = 'qc-tags';
+        if (!trimmed && recentSet.has(asset.id)) {
+          const badge = document.createElement('span');
+          badge.className = 'qc-badge';
+          badge.dataset.kind = 'recent';
+          badge.textContent = '最近';
+          tags.append(badge);
+        }
+        if (asset.isActive === false) {
+          const badge = document.createElement('span');
+          badge.className = 'qc-badge';
+          badge.dataset.kind = 'disabled';
+          badge.textContent = '已禁用';
+          tags.append(badge);
+        }
+        const openTab = openMatches[index];
+        if (openTab) {
+          const sw = document.createElement('button');
+          sw.type = 'button';
+          sw.className = 'qc-switch';
+          sw.textContent = '切换';
+          sw.setAttribute('aria-label', `切换到已打开的 ${asset.name || openTab.label}`);
+          sw.addEventListener('click', event => {
+            event.stopPropagation();
+            if (!event.isTrusted) return;
+            window.postMessage({ tag: 'sshpad/tab-activate', tabId: openTab.tabId }, location.origin);
+            closeQuickConnect(false);
+          });
+          tags.append(sw);
+        }
+
+        item.addEventListener('click', event => {
+          if (!event.isTrusted) return;
+          qcSelectedIndex = index;
+          connectQuickAsset(asset);
+        });
+        item.append(main, tags);
+        frag.append(item);
+      });
+      qcList.replaceChildren(frag);
+      const selectedEl = qcList.children[qcSelectedIndex];
+      if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
+        selectedEl.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
+
+  function requestAssets({ force = false, search = '', render = true } = {}) {
+    qcLoading = force || Boolean(search) || qcAssets.length === 0;
+    qcRequestSeq += 1;
+    const requestId = qcRequestSeq;
+    if (search) qcPendingSearchRequestId = requestId;
+    else qcPendingListRequestId = requestId;
+    if (render) renderQuickConnect();
+    window.postMessage({ tag: 'sshpad/assets-load', force, search, requestId }, location.origin);
+  }
+
+  function connectQuickAsset(asset) {
+    if (!asset) return;
+    if (asset.isActive === false) {
+      qcError = `资产「${asset.name || asset.address}」已禁用，无法连接。`;
+      setFeedback(qcError, 3000, 'error');
+      paintStatus();
+      renderQuickConnect();
+      return;
+    }
+    qcError = '';
+    window.postMessage({ tag: 'sshpad/asset-connect', asset }, location.origin);
+  }
+
+  function openQuickConnect() {
+    if (detached || orphaned) return;
+    qcOpen = true;
+    qcError = '';
+    qcSelectedIndex = 0;
+    qcSearchAssets = [];
+    qcLastRenderFingerprint = '';
+    qcLoading = qcAssets.length === 0;
+    qcBackdrop.hidden = false;
+    qcInput.value = '';
+    renderQuickConnect();
+    qcInput.focus();
+    qcInput.select();
+    requestAssets({ force: false, render: false });
+  }
+
+  function closeQuickConnect(restoreFocus = true, fromShortcut = false) {
+    if (!qcOpen) return;
+    qcOpen = false;
+    qcBackdrop.hidden = true;
+    if (qcSearchTimer) { clearTimeout(qcSearchTimer); qcSearchTimer = 0; }
+    if (!fromShortcut) {
+      lastShortcutAt = 0;
+      lastShortcutSource = '';
+    }
+    if (restoreFocus) window.postMessage({ tag: 'sshpad/focus-terminal' }, location.origin);
+  }
+
+  function toggleQuickConnect(source = 'button') {
+    if (source !== 'button') {
+      const now = Date.now();
+      if (now - lastShortcutAt < 150 && lastShortcutSource !== source) return;
+      lastShortcutAt = now;
+      lastShortcutSource = source;
+    } else {
+      lastShortcutAt = 0;
+      lastShortcutSource = '';
+    }
+    if (qcOpen) closeQuickConnect(true, source !== 'button');
+    else openQuickConnect();
+  }
+
+  connectBtn.addEventListener('click', event => {
+    if (event.isTrusted) toggleQuickConnect('button');
+  });
+  qcRefreshBtn.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    qcError = '';
+    qcSearchAssets = [];
+    requestAssets({ force: true });
+    qcInput.focus();
+  });
+  qcBackdrop.addEventListener('click', event => {
+    if (event.isTrusted && event.target === qcBackdrop) closeQuickConnect(true);
+  });
+  qcInput.addEventListener('input', () => {
+    qcSelectedIndex = 0;
+    qcError = '';
+    renderQuickConnect();
+    if (qcSearchTimer) { clearTimeout(qcSearchTimer); qcSearchTimer = 0; }
+    const trimmed = qcInput.value.trim();
+    if (qcPartial && trimmed) {
+      qcSearchTimer = setTimeout(() => {
+        qcSearchTimer = 0;
+        requestAssets({ search: trimmed });
+      }, 180);
+    }
+  });
+  qcInput.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeQuickConnect(true);
+      return;
+    }
+    if (event.key === 'ArrowDown' || (event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'n')) {
+      event.preventDefault();
+      setQcSelectedIndex(qcSelectedIndex + 1);
+      return;
+    }
+    if (event.key === 'ArrowUp' || (event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'p')) {
+      event.preventDefault();
+      setQcSelectedIndex(qcSelectedIndex - 1);
+      return;
+    }
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      if (!qcFiltered.length) return;
+      connectQuickAsset(qcFiltered[qcSelectedIndex]);
+    }
+  });
+
   // The MAIN-world probe posts state straight from the page, so the bar reacts
   // without asking the worker anything. Sending still goes through the worker.
   addEventListener('message', event => {
@@ -945,6 +1507,60 @@
       if (pendingDumpResolver) pendingDumpResolver(payload);
       return;
     }
+    if (tag === 'sshpad/quick-connect-toggle') {
+      toggleQuickConnect('frame');
+      return;
+    }
+    if (tag === 'sshpad/assets-result') {
+      const data = event.data;
+      if (data.mode === 'search') {
+        if (data.requestId !== qcPendingSearchRequestId) return;
+        qcLoading = false;
+        if (data.ok) {
+          qcSearchAssets = prepareQcAssets(data.assets);
+          if (Array.isArray(data.openTabs)) qcOpenTabs = data.openTabs;
+          qcError = '';
+        } else {
+          qcError = data.reason || '搜索资产失败。';
+        }
+        renderQuickConnect();
+        return;
+      }
+      if (data.requestId && data.requestId !== qcPendingListRequestId) return;
+      qcLoading = false;
+      if (data.ok) {
+        qcAssets = prepareQcAssets(data.assets);
+        qcTotal = Number.isFinite(data.total) ? data.total : qcAssets.length;
+        qcPartial = Boolean(data.partial);
+        qcOpenTabs = Array.isArray(data.openTabs) ? data.openTabs : [];
+        qcError = '';
+      } else {
+        qcError = data.reason || '读取资产列表失败。';
+      }
+      renderQuickConnect();
+      return;
+    }
+    if (tag === 'sshpad/asset-connect-result') {
+      if (event.data?.ok) {
+        rememberRecentAsset(event.data.assetId);
+        closeQuickConnect(false);
+        setFeedback(`已发起连接：${event.data.name || event.data.assetId}`, 2500, 'ok');
+        paintStatus();
+      } else {
+        qcError = event.data?.reason || '连接失败。';
+        setFeedback(qcError, 3500, 'error');
+        paintStatus();
+        renderQuickConnect();
+      }
+      return;
+    }
+    if (tag === 'sshpad/tab-activate-result') {
+      if (!event.data?.ok && event.data?.reason) {
+        setFeedback(event.data.reason, 3000, 'error');
+        paintStatus();
+      }
+      return;
+    }
     if (tag !== 'sshpad/state') return;
     const state = event.data && event.data.state;
     if (!state || detached) return;
@@ -982,6 +1598,11 @@
         host.remove();
         return;
       }
+      if (message.type === 'toggle-quick-connect') {
+        toggleQuickConnect('command');
+        respond?.({});
+        return;
+      }
       if (message.type !== 'catalog') return;
       loading = false;
       if (message.hasSites !== undefined) status.hasSites = message.hasSites;
@@ -1014,11 +1635,18 @@
     if (event.isTrusted) send({ type: 'open-options' });
   });
 
-  // "/" opens the filter, the way terminal-adjacent tools do, but never while
-  // the user is typing into a field.
+  // "Alt+K" opens/closes Quick Connect; "/" opens the command filter when not
+  // typing into a field or the Quick Connect modal.
   addEventListener('keydown', event => {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === 'KeyK') {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleQuickConnect('page');
+      return;
+    }
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
-    const active = document.activeElement;
+    if (qcOpen) return;
+    const active = shadow.activeElement || document.activeElement;
     if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return;
     event.preventDefault();
     openSearch();

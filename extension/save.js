@@ -52,10 +52,16 @@ function loadPending(id) {
   });
 }
 
+let cleared = false;
 async function clearPending() {
-  if (!saveId) return;
+  if (!saveId || cleared) return;
+  cleared = true;
   await chrome.runtime.sendMessage({ type: 'recording-pending-clear', id: saveId }).catch(() => {});
 }
+
+window.addEventListener('pagehide', () => {
+  clearPending();
+});
 
 function setBusy(next) {
   busy = next;

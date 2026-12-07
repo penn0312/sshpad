@@ -11,7 +11,81 @@ import { parseSendString, usesSendString } from '../extension/send-string.js';
 
 const fixture = await readFile(new URL('./luna-fixture.html', import.meta.url));
 const terminal = await readFile(new URL('./koko-fixture.html', import.meta.url));
+let lastAssetsOrgHeader = null;
+const fixtureAssets = [
+  {
+    id: 'asset-prod-db',
+    name: 'prod-db-01',
+    address: '10.2.1.15',
+    platform: { id: 1, name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ id: 'node-1', name: 'Production / MySQL' }],
+    comment: 'primary mysql',
+    org_id: 'org-test-1',
+    org_name: 'Default',
+    is_active: true,
+    connectivity: { value: 'ok', label: 'OK' },
+  },
+  {
+    id: 'asset-tab-b',
+    name: 'Tab B',
+    address: '10.2.2.20',
+    platform: { id: 1, name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ id: 'node-2', name: 'Production / Web' }],
+    comment: 'web node',
+    org_id: 'org-test-1',
+    org_name: 'Default',
+    is_active: true,
+    connectivity: { value: 'ok', label: 'OK' },
+  },
+  {
+    id: 'asset-staging-redis',
+    name: 'staging-redis-02',
+    address: '10.8.0.9',
+    platform: { id: 1, name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ id: 'node-3', name: 'Staging / Cache' }],
+    comment: 'cache node',
+    org_id: 'org-test-1',
+    org_name: 'Default',
+    is_active: true,
+    connectivity: { value: 'ok', label: 'OK' },
+  },
+  {
+    id: 'asset-disabled',
+    name: 'disabled-archive',
+    address: '10.9.9.9',
+    platform: { id: 1, name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ id: 'node-4', name: 'Archive' }],
+    comment: 'offline',
+    org_id: 'org-test-1',
+    org_name: 'Default',
+    is_active: false,
+    connectivity: { value: 'err', label: 'Err' },
+  },
+];
 const serveFixture = (request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  if (url.pathname.startsWith('/api/v1/perms/users/self/assets/')) {
+    lastAssetsOrgHeader = request.headers['x-jms-org'] ?? null;
+    const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+    const limit = Math.max(1, Number(url.searchParams.get('limit')) || 200);
+    const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+    const matched = search
+      ? fixtureAssets.filter(item =>
+          [item.name, item.address, item.comment, ...(item.nodes || []).map(n => n.name)]
+            .some(val => String(val || '').toLowerCase().includes(search)))
+      : fixtureAssets;
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    response.end(JSON.stringify({ count: matched.length, results: matched.slice(offset, offset + limit) }));
+    return;
+  }
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   response.end(request.url.startsWith('/koko/connect/') ? terminal : fixture);
 };
@@ -565,16 +639,26 @@ try {
   await click('Reviewed group 3');
   await until(async () => (await barNames()).length === 3, 'Unfolding restores the commands');
 
+  // Filtering by group name keeps all commands in the matching group.
+  await page.locator('aside[data-sshpad] button[aria-label="筛选快捷命令"]').click();
+  await search.waitFor();
+  await search.fill('Reviewed group');
+  await until(async () => (await barNames()).length === 3, 'Group-name filter keeps all group commands');
+  await search.press('Escape');
+  assert.equal(await search.isVisible(), false);
+
   // Dark footer chrome right above the bar is adopted; light surfaces are ignored.
   await page.evaluate(() => {
     document.querySelector('.footer-bar').style.backgroundColor = 'rgb(18, 22, 29)';
   });
-  // Reloading the unpacked extension while Luna is already open hot-swaps the bar
-  // in place without throwing Extension context invalidated or requiring refresh.
+  // Reloading the unpacked extension while Luna is already open hot-swaps both
+  // the bar and the probe in place without requiring a page refresh.
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
+  const probeGenBefore = await page.evaluate(() => window.__lunaQuickProbeGen);
   await writeFile(manifestPath, JSON.stringify({ ...manifest, version: `${manifest.version}.2` }));
   await browserCDP.send('Extensions.loadUnpacked', { path: extension });
+  await until(async () => (await page.evaluate(() => window.__lunaQuickProbeGen)) > probeGenBefore, 'Hot-reloaded probe supersedes previous instance');
   await until(async () => await page.locator('[data-sshpad]').evaluate(
     bar => getComputedStyle(bar).backgroundColor === 'rgb(18, 22, 29)'), 'Hot-reloaded bar adopts Luna footer dark colour');
   assert.equal(await page.locator('[data-sshpad]').count(), 1, 'Only one bar remains after hot-reload');
@@ -588,7 +672,7 @@ try {
   await recordingOptions.goto(`chrome-extension://${id}/options.html`);
   const fixedDirSetup = await recordingOptions.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle('agent-logs', { create: true });
+    const dir = await root.getDirectoryHandle('terminal-logs', { create: true });
     const db = await new Promise((resolve, reject) => {
       const req = indexedDB.open('sshpad-fs', 1);
       req.onupgradeneeded = () => {
@@ -606,9 +690,9 @@ try {
     db.close();
     return chrome.runtime.sendMessage({ type: 'recording-settings', dirName: dir.name });
   });
-  assert.equal(fixedDirSetup.recording.dirName, 'agent-logs');
+  assert.equal(fixedDirSetup.recording.dirName, 'terminal-logs');
   await recordingOptions.reload();
-  await recordingOptions.getByText('固定目录：agent-logs（已授权，停止录制后直接写入）').waitFor();
+  await recordingOptions.getByText('固定目录：terminal-logs（已授权，停止录制后直接写入）').waitFor();
 
   await page.bringToFront();
   await click('开始录制终端输出');
@@ -624,10 +708,10 @@ try {
     termB.write('TAB_B_NOISE_SHOULD_NOT_MIX\r\n');
   });
   await click('停止录制并保存');
-  await status('已保存到 agent-logs/');
+  await status('已保存到 terminal-logs/');
   const fixedSaved = await recordingOptions.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
-    const dir = await root.getDirectoryHandle('agent-logs');
+    const dir = await root.getDirectoryHandle('terminal-logs');
     const files = [];
     for await (const [name, handle] of dir.entries()) {
       if (handle.kind === 'file') {
@@ -733,9 +817,111 @@ try {
   ]);
   assert.equal(await readFile(await saveDownload.path(), 'utf8'), 'before disconnect\n');
 
+  // 5. Closing save popup without saving removes the cached pending payload from IndexedDB.
+  const pendingCount = () => recordingOptions.evaluate(() => new Promise((resolve, reject) => {
+    const req = indexedDB.open('sshpad-pending-saves', 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains('saves')) req.result.createObjectStore('saves');
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('saves', 'readonly');
+      const countReq = tx.objectStore('saves').count();
+      countReq.onsuccess = () => resolve(countReq.result);
+      countReq.onerror = () => reject(countReq.error);
+      tx.oncomplete = () => db.close();
+    };
+    req.onerror = () => reject(req.error);
+  }));
+  await until(async () => (await pendingCount()) === 0, 'Pending save removed after download');
+
+  await page.bringToFront();
+  await page.evaluate(() => {
+    const conn = document.querySelector('#ko-A').contentWindow.state.connection;
+    conn.socket.readyState = WebSocket.OPEN;
+  });
+  await wait(300);
+  await click('开始录制终端输出');
+  await button('停止录制并保存');
+  await page.evaluate(() => {
+    const conn = document.querySelector('#ko-A').contentWindow.state.connection;
+    conn.terminal.write('discard on popup close\r\n');
+    conn.socket.readyState = WebSocket.CLOSED;
+    conn.socket.dispatchEvent(new Event('close'));
+  });
+  const dismissedPopup = await context.waitForEvent('page', p => p.url().startsWith(`chrome-extension://${id}/save.html`));
+  await dismissedPopup.getByText('终端已断开，已保留已录制内容').waitFor();
+  assert.equal(await pendingCount(), 1);
+  await dismissedPopup.close();
+  await until(async () => (await pendingCount()) === 0, 'Pending save removed when popup closes without saving');
+
+  // ---- Quick Connect palette (fuzzy search, Alt+K in iframe, native zTree connect, tab switch) ----
+  await page.bringToFront();
+  await page.evaluate(() => {
+    document.cookie = 'X-JMS-LUNA-ORG=org-test-1; path=/';
+    window.connectedAssets = [];
+  });
+  await click('快捷连接终端');
+  const qcDialog = page.locator('[data-sshpad]').getByRole('dialog', { name: '快捷连接终端' });
+  await qcDialog.waitFor();
+  const qcInput = page.locator('[data-sshpad]').getByRole('searchbox', { name: '搜索终端资产' });
+  await page.locator('[data-sshpad]').getByText('prod-db-01').waitFor();
+  assert.equal(lastAssetsOrgHeader, 'org-test-1');
+
+  // Typing "/" inside Quick Connect must NOT steal focus to the bottom command filter.
+  await qcInput.fill('prod/');
+  assert.equal(await page.evaluate(() => {
+    const shadow = document.querySelector('[data-sshpad]').shadowRoot;
+    return shadow.activeElement?.className;
+  }), 'qc-input');
+
+  // Fuzzy multi-token search + ArrowDown + Enter connects via native AssetTree.onClick.
+  await qcInput.fill('prod');
+  await page.locator('[data-sshpad]').getByText('prod-db-01').waitFor();
+  await page.locator('[data-sshpad]').getByText('Tab B').waitFor();
+  await qcInput.press('ArrowDown');
+  await qcInput.fill('pddb 15');
+  await page.locator('[data-sshpad]').getByText('prod-db-01').waitFor();
+  await qcInput.press('Enter');
+  await qcDialog.waitFor({ state: 'hidden' });
+  await until(async () => (await page.evaluate(() => window.connectedAssets.length)) === 1, 'AssetTree onClick invoked');
+  assert.deepEqual(await page.evaluate(() => window.connectedAssets[0]), {
+    treeId: 'AssetTree',
+    clickFlag: 1,
+    id: 'asset-prod-db',
+    name: 'prod-db-01',
+    isParent: false,
+    metaType: 'asset',
+    metaDataId: 'asset-prod-db',
+  });
+
+  // Pressing Alt+K while focused inside KoKo iframe opens Quick Connect, and recent item moves to top.
+  await page.frameLocator('#ko-A').locator('#terminal-input').focus();
+  await page.keyboard.press('Alt+k');
+  await qcDialog.waitFor();
+  const firstOptionText = await page.locator('[data-sshpad]').locator('.qc-item').first().textContent();
+  assert(firstOptionText.includes('prod-db-01') && firstOptionText.includes('最近'), 'Recent connected asset promoted to top');
+
+  // Clicking "切换" on an asset matching an open tab activates that tab without triggering AssetTree.onClick.
+  await page.locator('[data-sshpad]').getByRole('button', { name: '切换到已打开的 Tab B' }).click();
+  await qcDialog.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.querySelector('#View_B.active'));
+  assert.equal(await page.evaluate(() => window.connectedAssets.length), 1);
+
+  // Disabled assets are refused cleanly, and Escape closes Quick Connect.
+  await page.keyboard.press('Alt+k');
+  await qcDialog.waitFor();
+  await qcInput.fill('disabled');
+  await page.locator('[data-sshpad]').getByText('disabled-archive').waitFor();
+  await qcInput.press('Enter');
+  await status('已禁用，无法连接');
+  assert.equal(await page.evaluate(() => window.connectedAssets.length), 1);
+  await qcInput.press('Escape');
+  await qcDialog.waitFor({ state: 'hidden' });
+
   assert.deepEqual(pageErrors, []);
 
-  console.log('Chrome MV3 fixture passed: authorization scope, import/diff, order, A/B targeting, single CR, terminal focus for interactive input, split, race, disconnect, permissions, refresh, wrapping, and manual management, bulk delete, legacy settings, independent site groups, color presets and original button labels, group renaming, unpacked extension update, live hot-reload, footer colour adoption, delayed Send String submissions, reordering, undo, export, folding, and terminal output recording/dumping.');
+  console.log('Chrome MV3 fixture passed: authorization scope, import/diff, order, A/B targeting, single CR, terminal focus for interactive input, split, race, disconnect, permissions, refresh, wrapping, and manual management, bulk delete, legacy settings, independent site groups, color presets and original button labels, group renaming, unpacked extension update, live hot-reload, footer colour adoption, delayed Send String submissions, reordering, undo, export, folding, terminal output recording/dumping, and quick-connect terminal palette.');
 } finally {
   await Promise.allSettled(contexts.map(context => context.close()));
   for (const server of servers) server.close();

@@ -81,3 +81,82 @@ export async function writeTextToDirectory(dirHandle, filename, content) {
     throw error;
   }
 }
+
+// Separate IndexedDB database for pending save payloads so Service Worker
+// restarts never lose unsaved terminal recordings, without touching sshpad-fs v1.
+const PENDING_DB_NAME = 'sshpad-pending-saves';
+const PENDING_STORE_NAME = 'saves';
+
+function openPendingDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(PENDING_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(PENDING_STORE_NAME)) {
+        db.createObjectStore(PENDING_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('无法打开待保存内容存储。'));
+  });
+}
+
+async function runPendingTx(mode, action) {
+  const db = await openPendingDb();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(PENDING_STORE_NAME, mode);
+      const store = tx.objectStore(PENDING_STORE_NAME);
+      const req = action(store);
+      let result;
+      if (req) {
+        req.onsuccess = () => { result = req.result; };
+        req.onerror = () => reject(req.error || new Error('待保存内容存储操作失败。'));
+      }
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error || new Error('待保存内容事务失败。'));
+      tx.onabort = () => reject(tx.error || new Error('待保存内容事务已中止。'));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function putPendingSave(id, record) {
+  await runPendingTx('readwrite', store => store.put({ ...record, id }, id));
+}
+
+export async function getPendingSave(id) {
+  try {
+    return (await runPendingTx('readonly', store => store.get(id))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deletePendingSave(id) {
+  await runPendingTx('readwrite', store => store.delete(id));
+}
+
+export async function pruneExpiredPendingSaves(cutoffMs) {
+  const db = await openPendingDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(PENDING_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(PENDING_STORE_NAME);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        if (!(cursor.value?.createdAt >= cutoffMs)) cursor.delete();
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error || new Error('清理过期录制内容失败。'));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('清理过期录制事务失败。'));
+      tx.onabort = () => reject(tx.error || new Error('清理过期录制事务已中止。'));
+    });
+  } finally {
+    db.close();
+  }
+}

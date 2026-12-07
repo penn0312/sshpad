@@ -63,6 +63,9 @@ function undoFor(previous, next) {
 
 const siteSettings = setupSites(request);
 const recordingSettings = setupRecording(request);
+view('open-shortcuts')?.addEventListener('click', () => {
+  chrome.tabs?.create?.({ url: 'chrome://extensions/shortcuts' }).catch(() => {});
+});
 let commandChecks = [];
 let groupChecks = [];
 

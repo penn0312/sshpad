@@ -12,10 +12,11 @@
     <aside class="side">
       <div class="brand">
         <h1>sshpad</h1>
-        <p class="tagline">JumpServer 终端上的分组快捷命令栏</p>
+        <p class="tagline">JumpServer 终端增强：快捷命令、快捷连接与输出录制</p>
       </div>
       <nav aria-label="设置导航">
         <a href="#sites" data-nav="sites">站点授权</a>
+        <a href="#quick-connect" data-nav="quick-connect">快捷连接</a>
         <a href="#recording" data-nav="recording">终端录制</a>
         <a href="#library" data-nav="library">命令库</a>
         <a href="#import" data-nav="import">导入与导出</a>
@@ -38,6 +39,15 @@
         不会读取其他网站。
       </p>
     </section>
+    <section id="quick-connect" aria-labelledby="qc-heading">
+      <h2 id="qc-heading">快捷连接终端</h2>
+      <p class="field-help">
+        在已授权的 Luna 页面按 <code>Alt+K</code>（焦点在终端内同样生效）或点击底栏「连接」，可随时呼出居中搜索框，按主机名、IP、分组或备注多词模糊搜索并直连目标主机，也可一键切换已打开的终端标签。
+      </p>
+      <div class="controls">
+        <button id="open-shortcuts" type="button" class="secondary">打开 Chrome 快捷键设置</button>
+      </div>
+    </section>
     <section id="recording" aria-labelledby="recording-heading">
       <h2 id="recording-heading">终端输出录制</h2>
       <p id="recording-dir-summary" class="recording-summary"></p>
@@ -46,7 +56,7 @@
         <button id="clear-recording-dir" type="button" class="secondary">清除固定目录（每次弹窗选择）</button>
       </div>
       <div class="recording-options">
-        <label class="checkbox"><input type="checkbox" id="recording-clean-ansi" checked> 导出时清洗 ANSI 控制字符与颜色码（推荐发给 AI Agent 时开启）</label>
+        <label class="checkbox"><input type="checkbox" id="recording-clean-ansi" checked> 导出时清洗 ANSI 控制字符与颜色码（保存为纯文本 .log）</label>
         <label class="checkbox"><input type="checkbox" id="recording-redact-secrets"> 导出前自动脱敏常见密码、令牌与环境变量密钥</label>
       </div>
       <p id="recording-status" role="status"></p>

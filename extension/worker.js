@@ -4,21 +4,39 @@ import { libraryWithEdits, orderedSources, readSite, validateColor, validateComm
 import { buildCatalog } from './catalog.js';
 import { credentialHint } from './sensitive.js';
 import { normalizeRecordingSettings, prepareRecordingFile } from './recording.js';
-import { getSavedDirHandle, queryDirPermission, writeTextToDirectory } from './fs-store.js';
+import {
+  deletePendingSave,
+  getPendingSave,
+  getSavedDirHandle,
+  pruneExpiredPendingSaves,
+  putPendingSave,
+  queryDirPermission,
+  writeTextToDirectory,
+} from './fs-store.js';
 
 const scriptId = 'sshpad-bar';
 const probeId = 'sshpad-probe';
 const storageReady = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 let mutations = Promise.resolve();
 const pendingSaves = new Map();
+const pendingWindowIds = new Map();
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const CHUNK_CHARS = 1024 * 1024;
 
-function prunePendingSaves() {
+async function prunePendingSaves() {
   const cutoff = Date.now() - PENDING_TTL_MS;
   for (const [id, item] of pendingSaves) {
     if (item.createdAt < cutoff) pendingSaves.delete(id);
   }
+  await pruneExpiredPendingSaves(cutoff).catch(() => {});
+}
+
+async function removePendingSave(id) {
+  pendingSaves.delete(id);
+  for (const [winId, saveId] of pendingWindowIds) {
+    if (saveId === id) pendingWindowIds.delete(winId);
+  }
+  await deletePendingSave(id).catch(() => {});
 }
 
 async function readRecordingSettings() {
@@ -311,7 +329,7 @@ async function optionsMessage(message) {
     });
   }
   if (message.type === 'recording-pending-clear') {
-    if (typeof message.id === 'string') pendingSaves.delete(message.id);
+    if (typeof message.id === 'string') await removePendingSave(message.id);
     return { ok: true };
   }
   if (message.type === 'reorder') return serialize(() => reorder(message));
@@ -439,23 +457,35 @@ function sendChunks(port, content) {
 }
 
 async function openSavePopup(entry) {
-  prunePendingSaves();
+  await prunePendingSaves();
   const id = crypto.randomUUID();
-  pendingSaves.set(id, { ...entry, createdAt: Date.now() });
+  const record = { ...entry, createdAt: Date.now() };
+  pendingSaves.set(id, record);
+  await putPendingSave(id, record).catch(error => {
+    console.warn('Unable to persist pending save.', error);
+  });
   try {
-    await chrome.windows.create({
+    const win = await chrome.windows.create({
       url: chrome.runtime.getURL(`save.html?id=${encodeURIComponent(id)}`),
       type: 'popup',
       width: 480,
       height: 340,
       focused: true,
     });
+    if (win?.id !== undefined) pendingWindowIds.set(win.id, id);
   } catch (error) {
-    pendingSaves.delete(id);
+    await removePendingSave(id);
     throw error;
   }
   return id;
 }
+
+chrome.windows?.onRemoved?.addListener(windowId => {
+  const id = pendingWindowIds.get(windowId);
+  if (!id) return;
+  pendingWindowIds.delete(windowId);
+  removePendingSave(id).catch(() => {});
+});
 
 chrome.runtime.onConnect.addListener(port => {
   if (port.sender?.id !== chrome.runtime.id) {
@@ -470,8 +500,10 @@ chrome.runtime.onConnect.addListener(port => {
     port.onMessage.addListener(async message => {
       await storageReady;
       if (message?.type !== 'get' || typeof message.id !== 'string') return;
-      const entry = pendingSaves.get(message.id);
-      if (!entry) {
+      let entry = pendingSaves.get(message.id);
+      if (!entry) entry = await getPendingSave(message.id);
+      if (!entry || entry.createdAt < Date.now() - PENDING_TTL_MS) {
+        await removePendingSave(message.id);
         port.postMessage({ type: 'error', reason: '待保存内容已过期或已保存。' });
         return;
       }
@@ -623,3 +655,16 @@ chrome.runtime.onInstalled.addListener(() => restoreBarRegistration(true));
 chrome.runtime.onStartup.addListener(() => restoreBarRegistration(false));
 chrome.permissions.onRemoved.addListener(() => restoreBarRegistration(false));
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
+chrome.commands?.onCommand?.addListener(async command => {
+  if (command !== 'quick-connect') return;
+  await storageReady;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id === undefined || !tab.url) return;
+  let url;
+  try { url = new URL(tab.url); } catch { return; }
+  if (!/(^|\/)luna(?:\/|$)/.test(url.pathname)) return;
+  const sites = await readSites();
+  const site = sites.find(item => item.origin === url.origin);
+  if (!site || !await hasPermission(site)) return;
+  await chrome.tabs.sendMessage(tab.id, { type: 'toggle-quick-connect' }).catch(() => {});
+});
