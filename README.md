@@ -41,14 +41,27 @@ JumpServer 终端增强扩展：分组快捷命令栏、快捷连接与输出录
 
 ## 安装
 
-1. 打开 `chrome://extensions`，开启「开发者模式」，点「加载未打包的扩展程序」，选择本仓库的 `extension/` 目录。
-2. 点扩展图标打开设置，填入站点源地址（例如 `https://jump.example.com`，可带端口），
-   点「添加或授权站点」，在 Chrome 提示中确认。
-3. 打开或刷新该站点的 Luna 页面，终端底部出现命令栏。
+支持 Google Chrome 123+ 与 Microsoft Edge 123+（Chromium 内核）。
 
-> 首次安装后**必须刷新 Luna 页面**：脚本是在页面加载时注入的。
+### 方式一：从 GitHub Releases 下载安装（推荐）
+
+1. 前往 [Releases 页面](https://github.com/penn0312/sshpad/releases) 下载最新版本的 `sshpad-<version>.zip` 并解压到本地目录。
+2. 打开 `chrome://extensions`（Edge 打开 `edge://extensions`），开启「开发者模式 / 开发人员模式」。
+3. 点击「加载未打包的扩展程序 / 加载解压缩的扩展」，选择解压后的目录。
+4. 点扩展图标打开设置，填入站点源地址（例如 `https://jump.example.com`，可带端口），
+   点「添加或授权站点」，在浏览器提示中确认。
+5. 打开或刷新该站点的 Luna 页面，终端底部出现命令栏。
+
+### 方式二：从源码目录加载
+
+1. 克隆本仓库后，在 `chrome://extensions` 或 `edge://extensions` 中开启开发者模式。
+2. 点击「加载未打包的扩展程序」，直接选择本仓库的 `extension/` 目录即可（后续步骤同上）。
+
+> 首次安装后**必须刷新 Luna 页面**：脚本是在页面加载时注入的；若是从旧版本更新或热重载扩展，已打开的 Luna 页面会自动原地替换命令栏，无需断开 SSH 会话。
 
 想先看看效果：设置页「本地命令库」为空时点「用示例命令库试用」。
+
+> 商店上架说明与素材包见 [`docs/publish-edge.md`](docs/publish-edge.md)（Microsoft Edge Add-ons 免费审核发布）。
 
 ## 使用
 

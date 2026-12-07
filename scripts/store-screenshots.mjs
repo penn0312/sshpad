@@ -37,8 +37,8 @@ const lunaOverlay = `
   window.addEventListener('DOMContentLoaded', () => {
     const btnA = document.querySelector('#View_A button');
     const btnB = document.querySelector('#View_B button');
-    if (btnA) btnA.textContent = 'prod-app-01 (10.24.8.12)';
-    if (btnB) btnB.textContent = 'prod-db-01 (10.24.8.20)';
+    if (btnA) btnA.textContent = 'prod-app-01';
+    if (btnB) btnB.textContent = 'prod-db-01';
   });
 </script>
 `;
@@ -81,7 +81,75 @@ Filesystem      Size  Used Avail Use% Mounted on
 <span class="green">ops@prod-app-01</span>:<span class="accent">/opt/app</span>$ <span class="cursor"></span></div>
 `;
 
+const demoAssets = [
+  {
+    id: 'asset-app-01',
+    name: 'prod-app-01',
+    address: '10.24.8.12',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Production / Core' }],
+    comment: '核心应用主节点',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+  {
+    id: 'asset-db-01',
+    name: 'prod-db-01',
+    address: '10.24.8.20',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Production / MySQL' }],
+    comment: '主库 MySQL 8.0',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+  {
+    id: 'asset-redis-01',
+    name: 'prod-redis-01',
+    address: '10.24.8.31',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Production / Cache' }],
+    comment: '订单缓存集群',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+  {
+    id: 'asset-staging-api',
+    name: 'staging-api-01',
+    address: '10.26.3.18',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Staging / API' }],
+    comment: '预发环境网关',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+  {
+    id: 'asset-ops-mon',
+    name: 'ops-monitor-01',
+    address: '10.20.1.50',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Infra / Observability' }],
+    comment: 'Prometheus + Grafana',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+];
+
 const server = createServer((req, res) => {
+  if (req.url.startsWith('/api/v1/perms/users/self/assets/')) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({ count: demoAssets.length, results: demoAssets }));
+    return;
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   if (req.url.startsWith('/koko/connect/')) {
     res.end(kokoHtml + kokoOverlay);
@@ -149,7 +217,7 @@ try {
             mk('d1', '拉取代码', 'cd /opt/app && git pull'),
             mk('d2', '重启服务', 'systemctl restart app', 'amber'),
             mk('d3', '实时日志', 'tail -f /var/log/app/current.log'),
-            mk('d4', 'Nginx 重载', 'nginx -t && systemctl reload nginx', 'teal'),
+            mk('d4', 'Nginx 重载', 'nginx -t && systemctl reload nginx', 'blue'),
           ],
         },
         {
@@ -178,6 +246,13 @@ try {
   await page.locator('aside[data-sshpad]').waitFor();
   await wait(1200);
   await page.screenshot({ path: join(outDir, 'screenshot-1-terminal.png') });
+
+  // Screenshot 3: Quick Connect palette overlay at 1280x800
+  await page.locator('aside[data-sshpad]').getByRole('button', { name: '快捷连接终端' }).click();
+  await page.locator('aside[data-sshpad]').getByText('prod-redis-01').waitFor();
+  await wait(300);
+  await page.screenshot({ path: join(outDir, 'screenshot-3-quick-connect.png') });
+  await page.keyboard.press('Escape');
 
   // Screenshot 2: Options page at 1280x800 (replace 127.0.0.1 display with clean example domain)
   await options.reload();
