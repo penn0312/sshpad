@@ -704,6 +704,40 @@
     }
   }
 
+  // Luna is an Angular app: probe.js's message listener runs outside NgZone
+  // (registered at document_start before zone.js patches addEventListener), so
+  // calling AssetTree's onClick directly leaves Angular unaware of the new tab
+  // until an unrelated in-zone event (mouse move / timer) triggers change
+  // detection. Entering Angular's Zone makes the view render immediately.
+  function findAngularZone() {
+    if (typeof window.Zone === 'undefined') return null;
+    if (window.Zone.current?.name === 'angular') return window.Zone.current;
+    const targets = [
+      document.getElementById('AssetTree'),
+      document.querySelector('app-root'),
+      document.querySelector(SELECTORS.tabs),
+      document.body,
+      document,
+      window,
+    ];
+    for (const target of targets) {
+      if (!target) continue;
+      let keys;
+      try { keys = Object.getOwnPropertyNames(target); } catch { continue; }
+      for (const key of keys) {
+        if (!key.startsWith('__zone_symbol__')) continue;
+        const tasks = target[key];
+        if (!Array.isArray(tasks)) continue;
+        for (const task of tasks) {
+          if (task?.zone?.name === 'angular' && typeof task.zone.run === 'function') {
+            return task.zone;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function connectAsset(asset) {
     if (!LUNA_PATH.test(location.pathname)) {
       post({ tag: ASSET_CONNECT_RESULT, ok: false, reason: '当前页面不是 Luna 终端。' });
@@ -761,7 +795,9 @@
     quietUntil = Date.now() + CONNECT_QUIET_MS;
 
     try {
-      onClick(null, 'AssetTree', node, 1);
+      const ngZone = findAngularZone();
+      if (ngZone) ngZone.run(() => onClick(null, 'AssetTree', node, 1));
+      else onClick(null, 'AssetTree', node, 1);
       post({ tag: ASSET_CONNECT_RESULT, ok: true, assetId: asset.id, name: asset.name || '' });
     } catch {
       post({ tag: ASSET_CONNECT_RESULT, ok: false, reason: '触发 Luna 连接失败，请从左侧资产树手动连接。' });
