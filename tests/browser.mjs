@@ -755,6 +755,8 @@ try {
   });
   const savePopup = await context.waitForEvent('page', p => p.url().startsWith(`chrome-extension://${id}/save.html`));
   await savePopup.getByText('终端已断开，已保留已录制内容').waitFor();
+  const saveWindowType = await savePopup.evaluate(async () => (await chrome.windows.getCurrent()).type);
+  assert.equal(saveWindowType, 'normal', 'save.html opens in a regular browser tab rather than a popup window');
   await savePopup.evaluate(() => {
     window.showDirectoryPicker = async () => {
       const root = await navigator.storage.getDirectory();
@@ -793,6 +795,80 @@ try {
   assert.equal(pickedSaved.length, 2);
   assert(pickedSaved.includes('mysql> show tables;\n'));
   assert(pickedSaved.includes('mysql> select 1;\nlong-row-part-1-part-2\n'));
+
+  // 3b. Grant-and-save flow: requestPermission is called synchronously on click
+  // without an intervening IndexedDB await, and a stalled permission prompt
+  // unlocks fallback buttons instead of permanently freezing the page.
+  const seedPending = (saveId, content, filename) => recordingOptions.evaluate(
+    ({ saveId, content, filename }) => new Promise((resolve, reject) => {
+      const req = indexedDB.open('sshpad-pending-saves', 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('saves')) req.result.createObjectStore('saves');
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('saves', 'readwrite');
+        tx.objectStore('saves').put({
+          id: saveId,
+          filename,
+          content,
+          bytes: new TextEncoder().encode(content).byteLength,
+          lines: 1,
+          dirName: 'picked-logs',
+          needsPermission: true,
+          stopReason: 'user',
+          truncated: false,
+          createdAt: Date.now(),
+        }, saveId);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+      req.onerror = () => reject(req.error);
+    }),
+    { saveId, content, filename },
+  );
+  await seedPending('grant-sync-test', 'granted via button\n', 'granted-save.log');
+  const grantTab = await context.newPage();
+  await grantTab.goto(`chrome-extension://${id}/save.html?id=grant-sync-test`);
+  const grantBtn = grantTab.getByRole('button', { name: '授权并保存到「picked-logs」' });
+  await grantBtn.waitFor();
+  await grantTab.evaluate(() => {
+    window.__grantCalledSync = false;
+    let inClick = false;
+    document.addEventListener('click', () => { inClick = true; }, { capture: true });
+    document.addEventListener('click', () => { inClick = false; });
+    const proto = FileSystemHandle.prototype;
+    const orig = proto.requestPermission;
+    proto.requestPermission = function (...args) {
+      window.__grantCalledSync = inClick;
+      return orig.apply(this, args);
+    };
+  });
+  await grantBtn.click();
+  assert.equal(await grantTab.evaluate(() => window.__grantCalledSync), true,
+    'requestPermission must be called synchronously inside the click handler');
+  await grantTab.waitForEvent('close');
+  const afterGrant = await recordingOptions.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('picked-logs');
+    const fh = await dir.getFileHandle('granted-save.log');
+    return (await fh.getFile()).text();
+  });
+  assert.equal(afterGrant, 'granted via button\n');
+
+  await seedPending('grant-stall-test', 'stalled prompt fallback\n', 'stalled-save.log');
+  const stallTab = await context.newPage();
+  await stallTab.goto(`chrome-extension://${id}/save.html?id=grant-stall-test`);
+  await stallTab.getByRole('button', { name: '授权并保存到「picked-logs」' }).waitFor();
+  await stallTab.evaluate(() => {
+    FileSystemHandle.prototype.requestPermission = () => new Promise(() => {});
+  });
+  await stallTab.getByRole('button', { name: '授权并保存到「picked-logs」' }).click();
+  await stallTab.getByText('正在等待浏览器授权').waitFor();
+  await stallTab.getByText('若浏览器未弹出授权框').waitFor({ timeout: 8000 });
+  assert.equal(await stallTab.getByRole('button', { name: '选择目录并保存' }).isDisabled(), false);
+  assert.equal(await stallTab.getByRole('button', { name: '直接下载文件' }).isDisabled(), false);
+  await stallTab.close();
 
   // 4. Clear fixed dir and verify save.html direct-download fallback on disconnect.
   await recordingOptions.bringToFront();

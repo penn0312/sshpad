@@ -5,7 +5,9 @@ const view = id => document.getElementById(id);
 const saveId = new URLSearchParams(location.search).get('id');
 
 let payload = null;
+let savedDirHandle = null;
 let busy = false;
+let activeOp = 0;
 
 function setStatus(text, isError = false) {
   const node = view('save-status');
@@ -63,11 +65,12 @@ window.addEventListener('pagehide', () => {
   clearPending();
 });
 
-function setBusy(next) {
+function setBusy(next, { keepGrantDisabled = false } = {}) {
   busy = next;
   for (const id of ['grant-and-save', 'pick-dir-save', 'download-file', 'filename', 'remember-dir']) {
     const el = view(id);
-    if (el) el.disabled = next;
+    if (!el) continue;
+    el.disabled = id === 'grant-and-save' ? (next || keepGrantDisabled) : next;
   }
 }
 
@@ -87,21 +90,52 @@ async function saveToDirectory(dirHandle, remember) {
   await finishSuccess(`已保存到 ${dirHandle.name}/${filename}`);
 }
 
+const PERMISSION_STALL_MS = 5000;
+
 view('grant-and-save').addEventListener('click', async () => {
   if (busy || !payload) return;
-  setBusy(true);
-  setStatus('');
+  let filename;
   try {
-    const handle = await getSavedDirHandle();
-    if (!handle || typeof handle.requestPermission !== 'function') {
-      throw new Error('固定目录句柄已失效，请点「选择目录并保存」重新选择。');
-    }
+    filename = validateFilename(view('filename').value);
+  } catch (error) {
+    setStatus(error.message, true);
+    return;
+  }
+  const handle = savedDirHandle;
+  if (!handle || typeof handle.requestPermission !== 'function') {
+    setStatus('固定目录句柄已失效，请点「选择目录并保存」重新选择。', true);
+    return;
+  }
+
+  const token = ++activeOp;
+  let waitingPermission = true;
+  setBusy(true);
+  setStatus('正在等待浏览器授权，请在地址栏弹出的权限框中确认…');
+  // Call requestPermission synchronously on the click tick (no preceding await)
+  // so transient user activation is preserved. If Chrome still fails to settle
+  // the permission promise, unlock fallback actions so the UI never stays stuck.
+  const stallTimer = setTimeout(() => {
+    if (token !== activeOp || !waitingPermission) return;
+    setBusy(false, { keepGrantDisabled: true });
+    setStatus('若浏览器未弹出授权框，请直接点「选择目录并保存」重新选择目录，或「直接下载文件」。', true);
+  }, PERMISSION_STALL_MS);
+
+  try {
     const perm = await handle.requestPermission({ mode: 'readwrite' });
+    waitingPermission = false;
+    clearTimeout(stallTimer);
+    if (token !== activeOp) return;
     if (perm !== 'granted') {
       throw new Error('未获得目录写入权限，请重新授权或改选其他目录。');
     }
+    setBusy(true);
+    view('filename').value = filename;
+    setStatus('正在写入文件…');
     await saveToDirectory(handle, false);
   } catch (error) {
+    waitingPermission = false;
+    clearTimeout(stallTimer);
+    if (token !== activeOp) return;
     setStatus(error.message || '写入固定目录失败。', true);
     setBusy(false);
   }
@@ -120,13 +154,16 @@ view('pick-dir-save').addEventListener('click', async () => {
     setStatus(error.message, true);
     return;
   }
+  const token = ++activeOp;
   setBusy(true);
   setStatus('');
   try {
     const dirHandle = await window.showDirectoryPicker({ id: 'sshpad-recordings', mode: 'readwrite' });
+    if (token !== activeOp) return;
     view('filename').value = filename;
     await saveToDirectory(dirHandle, view('remember-dir').checked);
   } catch (error) {
+    if (token !== activeOp) return;
     if (error?.name === 'AbortError') {
       setStatus('已取消选择目录。');
     } else {
@@ -145,6 +182,7 @@ view('download-file').addEventListener('click', async () => {
     setStatus(error.message, true);
     return;
   }
+  const token = ++activeOp;
   setBusy(true);
   setStatus('');
   try {
@@ -155,8 +193,10 @@ view('download-file').addEventListener('click', async () => {
     link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
+    if (token !== activeOp) return;
     await finishSuccess(`已开始下载 ${filename}`);
   } catch (error) {
+    if (token !== activeOp) return;
     setStatus(error.message || '下载失败。', true);
     setBusy(false);
   }
@@ -168,13 +208,18 @@ view('download-file').addEventListener('click', async () => {
     return;
   }
   try {
-    payload = await loadPending(saveId);
+    const [loadedPayload, loadedHandle] = await Promise.all([
+      loadPending(saveId),
+      getSavedDirHandle(),
+    ]);
+    payload = loadedPayload;
+    savedDirHandle = loadedHandle;
     const parts = [`${payload.lines} 行`, formatBytes(payload.bytes)];
     if (payload.stopReason === 'disconnected') parts.push('终端已断开，已保留已录制内容');
     if (payload.stopReason === 'limit' || payload.truncated) parts.push('已达 50 MB 上限并截断');
     view('save-meta').textContent = parts.join(' · ');
     view('filename').value = payload.filename;
-    if (payload.needsPermission && payload.dirName) {
+    if (payload.needsPermission && payload.dirName && savedDirHandle && typeof savedDirHandle.requestPermission === 'function') {
       const grantBtn = view('grant-and-save');
       grantBtn.textContent = `授权并保存到「${payload.dirName}」`;
       grantBtn.hidden = false;

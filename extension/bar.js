@@ -1003,14 +1003,14 @@
         const res = await sendRecordingPort({ ...captured, mode: 'popup' });
         if (!res.ok) throw new Error(res.reason || '保存失败。');
         unsavedRecording = null;
-        setFeedback('请在弹出的窗口中选择保存目录。', 3500, 'ok');
+        setFeedback('请在新打开的保存页中选择保存目录。', 3500, 'ok');
       } else {
         const mode = recordingSettings.dirName ? 'auto' : 'popup';
         const res = await sendRecordingPort({ ...captured, mode });
         if (!res.ok) throw new Error(res.reason || '保存失败。');
         unsavedRecording = null;
         if (res.savedTo) setFeedback(`已保存到 ${res.savedTo}`, 4000, 'ok');
-        else setFeedback('请在弹出的窗口中确认保存目录。', 3500, 'ok');
+        else setFeedback('请在新打开的保存页中确认保存目录。', 3500, 'ok');
       }
     } catch (error) {
       unsavedRecording = captured;
@@ -1382,6 +1382,7 @@
     qcOpen = false;
     qcBackdrop.hidden = true;
     if (qcSearchTimer) { clearTimeout(qcSearchTimer); qcSearchTimer = 0; }
+    window.postMessage({ tag: 'sshpad/assets-cancel' }, location.origin);
     if (!fromShortcut) {
       lastShortcutAt = 0;
       lastShortcutSource = '';
@@ -1427,6 +1428,13 @@
         qcSearchTimer = 0;
         requestAssets({ search: trimmed });
       }, 180);
+    } else if (qcPartial) {
+      if (qcPendingSearchRequestId) {
+        qcPendingSearchRequestId = 0;
+        qcLoading = false;
+        window.postMessage({ tag: 'sshpad/assets-cancel' }, location.origin);
+        renderQuickConnect();
+      }
     }
   });
   qcInput.addEventListener('keydown', event => {

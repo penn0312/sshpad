@@ -19,7 +19,7 @@ const probeId = 'sshpad-probe';
 const storageReady = chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 let mutations = Promise.resolve();
 const pendingSaves = new Map();
-const pendingWindowIds = new Map();
+const pendingTabIds = new Map();
 const PENDING_TTL_MS = 30 * 60 * 1000;
 const CHUNK_CHARS = 1024 * 1024;
 
@@ -33,8 +33,8 @@ async function prunePendingSaves() {
 
 async function removePendingSave(id) {
   pendingSaves.delete(id);
-  for (const [winId, saveId] of pendingWindowIds) {
-    if (saveId === id) pendingWindowIds.delete(winId);
+  for (const [tabId, saveId] of pendingTabIds) {
+    if (saveId === id) pendingTabIds.delete(tabId);
   }
   await deletePendingSave(id).catch(() => {});
 }
@@ -456,7 +456,11 @@ function sendChunks(port, content) {
   }
 }
 
-async function openSavePopup(entry) {
+// Open save.html in a regular browser tab rather than a small `type: 'popup'`
+// window: Chrome's File System Access restore-permission bubble anchors to a
+// normal browser window's location bar and can drop its callback (hanging
+// `handle.requestPermission()` forever) when triggered from a popup window.
+async function openSavePage(entry, openerTab = null) {
   await prunePendingSaves();
   const id = crypto.randomUUID();
   const record = { ...entry, createdAt: Date.now() };
@@ -464,15 +468,18 @@ async function openSavePopup(entry) {
   await putPendingSave(id, record).catch(error => {
     console.warn('Unable to persist pending save.', error);
   });
+  const url = chrome.runtime.getURL(`save.html?id=${encodeURIComponent(id)}`);
   try {
-    const win = await chrome.windows.create({
-      url: chrome.runtime.getURL(`save.html?id=${encodeURIComponent(id)}`),
-      type: 'popup',
-      width: 480,
-      height: 340,
-      focused: true,
-    });
-    if (win?.id !== undefined) pendingWindowIds.set(win.id, id);
+    let tab = null;
+    try {
+      const options = { url, active: true };
+      if (openerTab?.windowId !== undefined) options.windowId = openerTab.windowId;
+      if (openerTab?.id !== undefined) options.openerTabId = openerTab.id;
+      tab = await chrome.tabs.create(options);
+    } catch {
+      tab = await chrome.tabs.create({ url, active: true });
+    }
+    if (tab?.id !== undefined) pendingTabIds.set(tab.id, id);
   } catch (error) {
     await removePendingSave(id);
     throw error;
@@ -480,10 +487,10 @@ async function openSavePopup(entry) {
   return id;
 }
 
-chrome.windows?.onRemoved?.addListener(windowId => {
-  const id = pendingWindowIds.get(windowId);
+chrome.tabs?.onRemoved?.addListener(tabId => {
+  const id = pendingTabIds.get(tabId);
   if (!id) return;
-  pendingWindowIds.delete(windowId);
+  pendingTabIds.delete(tabId);
   removePendingSave(id).catch(() => {});
 });
 
@@ -580,7 +587,8 @@ chrome.runtime.onConnect.addListener(port => {
               });
               return;
             } catch (error) {
-              console.warn('Direct write to saved directory failed, falling back to save popup.', error);
+              console.warn('Direct write to saved directory failed, falling back to save page.', error);
+              needsPermission = true;
             }
           } else if (perm === 'prompt') {
             needsPermission = true;
@@ -588,7 +596,7 @@ chrome.runtime.onConnect.addListener(port => {
         }
       }
 
-      await openSavePopup({
+      await openSavePage({
         filename,
         content,
         bytes,
@@ -597,7 +605,7 @@ chrome.runtime.onConnect.addListener(port => {
         needsPermission,
         stopReason: meta?.stopReason ?? 'user',
         truncated: Boolean(meta?.truncated),
-      });
+      }, sender?.tab ?? null);
       port.postMessage({ type: 'result', ok: true, openedPopup: true, filename, bytes, lines });
     } catch (error) {
       port.postMessage({ type: 'result', ok: false, reason: error?.message || '保存终端输出失败。' });
@@ -655,16 +663,20 @@ chrome.runtime.onInstalled.addListener(() => restoreBarRegistration(true));
 chrome.runtime.onStartup.addListener(() => restoreBarRegistration(false));
 chrome.permissions.onRemoved.addListener(() => restoreBarRegistration(false));
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
-chrome.commands?.onCommand?.addListener(async command => {
+// Hot path: the shortcut often lands on a cold service worker, so skip storage
+// and permission round-trips. The bar is only injected on authorized Luna
+// pages and ignores anything that is not from this extension, so a message to
+// any other tab simply has no receiver.
+chrome.commands?.onCommand?.addListener(async (command, commandTab) => {
   if (command !== 'quick-connect') return;
-  await storageReady;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id === undefined || !tab.url) return;
-  let url;
-  try { url = new URL(tab.url); } catch { return; }
-  if (!/(^|\/)luna(?:\/|$)/.test(url.pathname)) return;
-  const sites = await readSites();
-  const site = sites.find(item => item.origin === url.origin);
-  if (!site || !await hasPermission(site)) return;
+  const tab = commandTab?.id !== undefined
+    ? commandTab
+    : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (tab?.id === undefined) return;
+  if (tab.url) {
+    let url;
+    try { url = new URL(tab.url); } catch { return; }
+    if (!/(^|\/)luna(?:\/|$)/.test(url.pathname)) return;
+  }
   await chrome.tabs.sendMessage(tab.id, { type: 'toggle-quick-connect' }).catch(() => {});
 });

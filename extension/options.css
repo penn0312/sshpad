@@ -163,7 +163,7 @@ button.danger { color: var(--danger); }
   border: 1px solid var(--line); background: var(--surface-2); font-size: 13px;
 }
 .recording-options { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 4px; }
-.save-shell { padding: 16px; }
+.save-shell { padding: clamp(16px, 8vh, 64px) 16px; }
 .save-card {
   margin: 0 auto; max-width: 440px; padding: 18px;
   border-radius: 12px; border: 1px solid var(--line); background: var(--surface);

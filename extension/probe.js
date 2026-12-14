@@ -33,6 +33,7 @@
   const ASSETS_RESULT = 'sshpad/assets-result';
   const ASSET_CONNECT = 'sshpad/asset-connect';
   const ASSET_CONNECT_RESULT = 'sshpad/asset-connect-result';
+  const ASSETS_CANCEL = 'sshpad/assets-cancel';
   const TAB_ACTIVATE = 'sshpad/tab-activate';
   const TAB_ACTIVATE_RESULT = 'sshpad/tab-activate-result';
   const QUICK_CONNECT_TOGGLE = 'sshpad/quick-connect-toggle';
@@ -41,6 +42,12 @@
   const ASSETS_CACHE_TTL_MS = 5 * 60 * 1000;
   const ASSETS_PAGE_SIZE = 200;
   const ASSETS_MAX_CACHED = 1000;
+  // A stale cache is served at once and revalidated a little later, so the
+  // heavy permission query never races the connect the user is about to make.
+  const ASSETS_REFRESH_DELAY_MS = 8000;
+  // After a connect, keep asset traffic off the JumpServer API while Luna
+  // fetches asset detail, creates the connection token and loads KoKo.
+  const CONNECT_QUIET_MS = 20000;
   const KOKO_PATH = /\/koko\/connect\/?$/;
   const LUNA_PATH = /(^|\/)luna(?:\/|$)/;
   // Every upstream selector lives here and nowhere else. When JumpServer
@@ -443,6 +450,23 @@
   let assetsCache = { orgId: '', fetchedAt: 0, assets: [], total: 0, partial: false, key: '' };
   let inFlightAssetsPromise = null;
   let inFlightOrgId = '';
+  let listAbort = null;
+  let searchAbort = null;
+  let refreshTimer = 0;
+  let quietUntil = 0;
+
+  const isAbort = error => error?.name === 'AbortError';
+
+  function abortSearch() {
+    if (searchAbort) { searchAbort.abort(); searchAbort = null; }
+  }
+
+  function abortAssetRequests() {
+    abortSearch();
+    if (listAbort) { listAbort.abort(); listAbort = null; }
+    if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = 0; }
+    if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = 0; }
+  }
 
   function readCookie(name) {
     const prefix = name + '=';
@@ -492,8 +516,8 @@
     };
   }
 
-  async function fetchAssetsPage(url, headers) {
-    const response = await fetch(url, { credentials: 'include', headers });
+  async function fetchAssetsPage(url, headers, signal) {
+    const response = await fetch(url, { credentials: 'include', headers, signal });
     if (!response.ok) {
       const error = new Error(`HTTP ${response.status}`);
       error.status = response.status;
@@ -502,26 +526,42 @@
     return response.json();
   }
 
-  async function fetchAssetList(orgId) {
+  // `parallel` is used only when the user is staring at an empty palette;
+  // background refreshes stay serial so they never burst the JumpServer API.
+  async function fetchAssetList(orgId, { parallel = false } = {}) {
     if (inFlightAssetsPromise && inFlightOrgId === orgId) {
       return inFlightAssetsPromise;
     }
     const headers = { Accept: 'application/json' };
     if (orgId) headers['X-JMS-ORG'] = orgId;
     inFlightOrgId = orgId;
+    const controller = new AbortController();
+    listAbort = controller;
+    const { signal } = controller;
+    const pageUrl = offset => `/api/v1/perms/users/self/assets/?limit=${ASSETS_PAGE_SIZE}&offset=${offset}`;
     const promise = (async () => {
-      const first = await fetchAssetsPage(`/api/v1/perms/users/self/assets/?limit=${ASSETS_PAGE_SIZE}&offset=0`, headers);
+      const first = await fetchAssetsPage(pageUrl(0), headers, signal);
       const firstRows = Array.isArray(first) ? first : (Array.isArray(first?.results) ? first.results : []);
       const total = Array.isArray(first) ? firstRows.length : (Number.isFinite(first?.count) ? first.count : firstRows.length);
       const rawAll = [...firstRows];
 
       if (!Array.isArray(first) && rawAll.length < total && total <= ASSETS_MAX_CACHED) {
-        for (let page = 1; page < 5 && rawAll.length < total; page++) {
-          const offset = page * ASSETS_PAGE_SIZE;
-          const next = await fetchAssetsPage(`/api/v1/perms/users/self/assets/?limit=${ASSETS_PAGE_SIZE}&offset=${offset}`, headers);
-          const rows = Array.isArray(next?.results) ? next.results : [];
-          if (!rows.length) break;
-          rawAll.push(...rows);
+        const pageCount = Math.min(5, Math.ceil(total / ASSETS_PAGE_SIZE));
+        if (parallel) {
+          const offsets = [];
+          for (let page = 1; page < pageCount; page++) offsets.push(page * ASSETS_PAGE_SIZE);
+          const pages = await Promise.all(offsets.map(offset => fetchAssetsPage(pageUrl(offset), headers, signal)));
+          for (const next of pages) {
+            const rows = Array.isArray(next?.results) ? next.results : [];
+            rawAll.push(...rows);
+          }
+        } else {
+          for (let page = 1; page < pageCount && rawAll.length < total; page++) {
+            const next = await fetchAssetsPage(pageUrl(page * ASSETS_PAGE_SIZE), headers, signal);
+            const rows = Array.isArray(next?.results) ? next.results : [];
+            if (!rows.length) break;
+            rawAll.push(...rows);
+          }
         }
       }
 
@@ -546,14 +586,43 @@
         inFlightAssetsPromise = null;
         inFlightOrgId = '';
       }
+      if (listAbort === controller) listAbort = null;
     }
   }
 
   function prefetchAssets() {
+    prefetchTimer = 0;
     if (stopped || document.hidden || !LUNA_PATH.test(location.pathname)) return;
+    const wait = quietUntil - Date.now();
+    if (wait > 0) { prefetchTimer = setTimeout(prefetchAssets, wait); return; }
     const orgId = currentOrgId();
     if (assetsCache.fetchedAt && assetsCache.orgId === orgId) return;
     fetchAssetList(orgId).catch(() => {});
+  }
+
+  function scheduleRefresh(orgId) {
+    if (refreshTimer) clearTimeout(refreshTimer);
+    const delay = Math.max(ASSETS_REFRESH_DELAY_MS, quietUntil - Date.now());
+    refreshTimer = setTimeout(() => {
+      refreshTimer = 0;
+      if (stopped || currentOrgId() !== orgId) return;
+      if (document.hidden || Date.now() < quietUntil) { scheduleRefresh(orgId); return; }
+      if (assetsCache.orgId === orgId && Date.now() - assetsCache.fetchedAt < ASSETS_CACHE_TTL_MS) return;
+      const cachedKey = assetsCache.key;
+      fetchAssetList(orgId).then(updated => {
+        if (updated.key === cachedKey) return;
+        post({
+          tag: ASSETS_RESULT,
+          requestId: null,
+          ok: true,
+          mode: 'list',
+          assets: updated.assets,
+          total: updated.total,
+          partial: updated.partial,
+          openTabs: listOpenTabs(),
+        });
+      }).catch(() => {});
+    }, delay);
   }
 
   async function loadAssets({ force = false, search = '', requestId = null } = {}) {
@@ -569,8 +638,18 @@
 
     try {
       if (trimmedSearch) {
+        // Only the latest keystroke matters; drop the request it supersedes so
+        // slow server-side searches never pile up on JumpServer.
+        abortSearch();
+        const controller = new AbortController();
+        searchAbort = controller;
         const url = `/api/v1/perms/users/self/assets/?search=${encodeURIComponent(trimmedSearch)}&limit=50`;
-        const data = await fetchAssetsPage(url, headers);
+        let data;
+        try {
+          data = await fetchAssetsPage(url, headers, controller.signal);
+        } finally {
+          if (searchAbort === controller) searchAbort = null;
+        }
         const list = Array.isArray(data) ? data : (Array.isArray(data?.results) ? data.results : []);
         const assets = list.map(normalizeAsset).filter(Boolean);
         const total = Number.isFinite(data?.count) ? data.count : assets.length;
@@ -589,7 +668,6 @@
 
       if (!force && assetsCache.fetchedAt && assetsCache.orgId === orgId) {
         const age = Date.now() - assetsCache.fetchedAt;
-        const cachedKey = assetsCache.key;
         post({
           tag: ASSETS_RESULT,
           requestId,
@@ -600,24 +678,11 @@
           partial: assetsCache.partial,
           openTabs: listOpenTabs(),
         });
-        if (age < ASSETS_CACHE_TTL_MS) return;
-        fetchAssetList(orgId).then(updated => {
-          if (updated.key === cachedKey) return;
-          post({
-            tag: ASSETS_RESULT,
-            requestId: null,
-            ok: true,
-            mode: 'list',
-            assets: updated.assets,
-            total: updated.total,
-            partial: updated.partial,
-            openTabs: listOpenTabs(),
-          });
-        }).catch(() => {});
+        if (age >= ASSETS_CACHE_TTL_MS) scheduleRefresh(orgId);
         return;
       }
 
-      const loaded = await fetchAssetList(orgId);
+      const loaded = await fetchAssetList(orgId, { parallel: true });
       post({
         tag: ASSETS_RESULT,
         requestId,
@@ -629,6 +694,8 @@
         openTabs: listOpenTabs(),
       });
     } catch (error) {
+      // Superseded or cancelled for a connect: nobody is waiting for this.
+      if (isAbort(error)) return;
       const status = error?.status;
       const reason = status === 401 || status === 403
         ? '当前登录会话已失效或无权读取资产列表，请刷新页面。'
@@ -686,6 +753,12 @@
         },
       },
     };
+
+    // Free the JumpServer API for Luna's own connect requests (asset detail,
+    // connection token, KoKo bootstrap) instead of making them queue behind
+    // our heavy permission queries.
+    abortAssetRequests();
+    quietUntil = Date.now() + CONNECT_QUIET_MS;
 
     try {
       onClick(null, 'AssetTree', node, 1);
@@ -807,6 +880,7 @@
     if (tag === RECORD_QUERY) { emitRecordState(); return; }
     if (tag === ASSETS_LOAD) { loadAssets(event.data || {}); return; }
     if (tag === ASSET_CONNECT) { connectAsset(event.data?.asset ?? null); return; }
+    if (tag === ASSETS_CANCEL) { abortSearch(); return; }
     if (tag === TAB_ACTIVATE) { activateTab(event.data?.tabId ?? ''); return; }
     if (tag === FOCUS_TERMINAL) { focusActiveTerminal(); }
   }, { signal: life.signal });
@@ -818,7 +892,7 @@
     observer.disconnect();
     if (timer) { clearTimeout(timer); timer = 0; }
     if (tickTimer) { clearInterval(tickTimer); tickTimer = 0; }
-    if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = 0; }
+    abortAssetRequests();
     if (rec) {
       const active = rec;
       rec = null;
