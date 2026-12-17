@@ -53,7 +53,7 @@
   // Every upstream selector lives here and nowhere else. When JumpServer
   // changes its DOM, this table is the only thing that needs editing.
   const SELECTORS = {
-    host: '[data-sshpad]',
+    host: '[data-sshpad], [data-sshpad-ui]',
     pane: '.sub-view',
     batchInput: '.batch-input',
     activeTab: '.tabs li.active, .tabs .active',
@@ -61,8 +61,17 @@
   };
   const TICK = 1000;
 
-  const fail = reason => ({ ok: false, reason, target: null, textLimit: 0 });
+  const fail = (reason, host = { active: false }) => ({ ok: false, reason, target: null, textLimit: 0, host });
   const textEncoder = new TextEncoder();
+
+  function cleanTabLabel(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/(?:\s*[×✕✖╳])+$/u, '')
+      .trim();
+  }
 
   function post(payload) {
     if (stopped) return;
@@ -73,7 +82,7 @@
 
   function activeTabLabel(connection) {
     const active = document.querySelector(SELECTORS.activeTab);
-    const label = active?.textContent?.replace(/\s+/g, ' ').trim();
+    const label = cleanTabLabel(active?.textContent || '');
     return label || String(connection?.terminalId || 'terminal');
   }
 
@@ -159,36 +168,308 @@
     return frame.id || frame.dataset.lqFrame;
   }
 
+  function parseCompoundTabLabel(label) {
+    const paren = /^(.+?)\s*\(([^()]+)\)$/.exec(label);
+    if (paren) return { name: cleanTabLabel(paren[1]), hint: paren[2].trim() };
+    const at = /^[^\s@]+@(.+)$/.exec(label);
+    if (at) return { name: cleanTabLabel(at[1]), hint: '' };
+    return null;
+  }
+
+  function resolveAssetFromPool({ label = '', tabTitle = '', runtimeAssetId = '', runtimeAddress = '', assets = [] }) {
+    const pool = Array.isArray(assets) ? assets.filter(item => item && item.id) : [];
+    const cleanId = typeof runtimeAssetId === 'string' ? runtimeAssetId.trim() : '';
+    const cleanAddr = typeof runtimeAddress === 'string' ? runtimeAddress.trim() : '';
+
+    if (cleanId) {
+      const byId = pool.find(item => item.id === cleanId);
+      if (byId) return { status: 'exact', asset: byId, ambiguousCount: 0 };
+    }
+
+    const candidates = [];
+    for (const raw of [tabTitle, label]) {
+      const cleaned = cleanTabLabel(String(raw || ''));
+      if (cleaned && !candidates.includes(cleaned)) candidates.push(cleaned);
+    }
+    if (!candidates.length || !pool.length) {
+      return { status: 'unmatched', asset: null, ambiguousCount: 0 };
+    }
+
+    const narrowByAddress = (matches, addrHint) => {
+      const targetAddr = (addrHint || cleanAddr || '').toLowerCase();
+      if (!targetAddr) return matches;
+      const narrowed = matches.filter(item => String(item.address || '').trim().toLowerCase() === targetAddr);
+      return narrowed.length ? narrowed : matches;
+    };
+
+    for (const cand of candidates) {
+      const exactName = pool.filter(item => cleanTabLabel(String(item.name || '')) === cand);
+      if (exactName.length === 1) return { status: 'matched', asset: exactName[0], ambiguousCount: 0 };
+      if (exactName.length > 1) {
+        const narrowed = narrowByAddress(exactName, '');
+        if (narrowed.length === 1) return { status: 'matched', asset: narrowed[0], ambiguousCount: 0 };
+        return { status: 'ambiguous', asset: null, ambiguousCount: narrowed.length };
+      }
+    }
+
+    for (const cand of candidates) {
+      const lower = cand.toLowerCase();
+      const exactAddr = pool.filter(item => String(item.address || '').trim().toLowerCase() === lower);
+      if (exactAddr.length === 1) return { status: 'matched', asset: exactAddr[0], ambiguousCount: 0 };
+      if (exactAddr.length > 1) return { status: 'ambiguous', asset: null, ambiguousCount: exactAddr.length };
+    }
+
+    for (const cand of candidates) {
+      const parsed = parseCompoundTabLabel(cand);
+      if (!parsed || !parsed.name) continue;
+      const matches = pool.filter(item => cleanTabLabel(String(item.name || '')) === parsed.name);
+      if (matches.length === 1) return { status: 'matched', asset: matches[0], ambiguousCount: 0 };
+      if (matches.length > 1) {
+        const narrowed = narrowByAddress(matches, parsed.hint);
+        if (narrowed.length === 1) return { status: 'matched', asset: narrowed[0], ambiguousCount: 0 };
+        return { status: 'ambiguous', asset: null, ambiguousCount: narrowed.length };
+      }
+    }
+
+    return { status: 'unmatched', asset: null, ambiguousCount: 0 };
+  }
+
+  function extractRuntimeHostMeta(frame, state, activeTab) {
+    const out = { assetId: '', name: '', address: '', comment: '', nodes: [], orgName: '' };
+    if (activeTab) {
+      const domId = activeTab.dataset?.assetId || activeTab.getAttribute('data-asset-id') || '';
+      if (domId) out.assetId = String(domId).trim();
+    }
+    if (frame) {
+      try {
+        const url = new URL(frame.src);
+        const paramId = url.searchParams.get('asset_id') || url.searchParams.get('assetId') || url.searchParams.get('asset') || '';
+        if (paramId && !out.assetId) out.assetId = paramId.trim();
+      } catch { /* ignore malformed src */ }
+    }
+    if (state && typeof state === 'object') {
+      const candidates = [
+        state.connection?.asset,
+        state.connection?.assetInfo,
+        state.asset?.asset,
+        state.asset,
+        state.terminal?.asset,
+        state.session?.asset,
+      ];
+      for (const obj of candidates) {
+        if (!obj || typeof obj !== 'object') continue;
+        try {
+          if (!out.assetId && typeof obj.id === 'string' && obj.id.trim()) out.assetId = obj.id.trim();
+          if (!out.name && typeof obj.name === 'string' && obj.name.trim()) out.name = cleanTabLabel(obj.name);
+          if (!out.address && typeof obj.address === 'string' && obj.address.trim()) out.address = obj.address.trim();
+          if (!out.comment && typeof obj.comment === 'string' && obj.comment.trim()) out.comment = obj.comment.trim();
+          if (!out.orgName && typeof (obj.org_name || obj.orgName) === 'string') {
+            out.orgName = String(obj.org_name || obj.orgName).trim();
+          }
+          if (!out.nodes.length && Array.isArray(obj.nodes)) {
+            out.nodes = obj.nodes.map(n => String(typeof n === 'string' ? n : (n?.name || ''))).filter(Boolean);
+          }
+        } catch { /* reactive proxy getter may throw */ }
+      }
+    }
+    return out;
+  }
+
+  function collectZTreeAssets() {
+    const jq = window.$ || window.jQuery;
+    const tree = jq?.fn?.zTree?.getZTreeObj?.('AssetTree');
+    if (!tree || typeof tree.getNodes !== 'function' || typeof tree.transformToArray !== 'function') return [];
+    try {
+      const nodes = tree.transformToArray(tree.getNodes() || []);
+      const out = [];
+      for (const node of nodes) {
+        if (!node || node.isParent) continue;
+        const data = node.meta?.data;
+        const id = String(data?.id || node.id || '').trim();
+        const name = cleanTabLabel(String(data?.name || node.name || ''));
+        if (!id || !name) continue;
+        out.push({
+          id,
+          name,
+          address: String(data?.address || '').trim(),
+          platform: String(data?.platform?.name || data?.platform_type || '').trim(),
+          nodes: [],
+          comment: String(data?.comment || '').trim(),
+          orgId: String(data?.org_id || '').trim(),
+          orgName: String(data?.org_name || '').trim(),
+          isActive: node.chkDisabled !== true,
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  function compactAsset(asset) {
+    if (!asset) return null;
+    return {
+      id: String(asset.id || ''),
+      name: String(asset.name || ''),
+      address: String(asset.address || ''),
+      nodes: Array.isArray(asset.nodes) ? asset.nodes.filter(Boolean) : [],
+      comment: String(asset.comment || ''),
+      platform: String(asset.platform || asset.typeLabel || ''),
+      orgName: String(asset.orgName || ''),
+      isActive: asset.isActive !== false,
+    };
+  }
+
+  function inspectHost(frames, panes, primaryState = null, primaryConnection = null) {
+    if (!LUNA_PATH.test(location.pathname)) return { active: false };
+    const activeTab = document.querySelector(SELECTORS.activeTab);
+    const tabId = activeTab?.id || '';
+    const tabTitle = cleanTabLabel(
+      activeTab?.getAttribute('title') ||
+      activeTab?.querySelector?.('[title]')?.getAttribute('title') ||
+      ''
+    );
+    const tabText = cleanTabLabel(activeTab?.textContent || '');
+    if (!activeTab && !frames.length) return { active: false };
+
+    let state = primaryState;
+    let connection = primaryConnection;
+    if (!state && frames.length === 1) {
+      try {
+        const fw = frames[0].contentWindow;
+        if (fw) {
+          state = piniaState(fw);
+          connection = state ? findConnection(state) : null;
+        }
+      } catch { /* ignore */ }
+    }
+
+    let connected = false;
+    if (connection?.socket?.readyState === 1) {
+      connected = true;
+    } else if (frames.length > 1) {
+      for (const frame of frames) {
+        try {
+          const fw = frame.contentWindow;
+          const st = fw ? piniaState(fw) : null;
+          const conn = st ? findConnection(st) : null;
+          if (conn?.socket?.readyState === 1) { connected = true; break; }
+        } catch { /* ignore */ }
+      }
+    }
+
+    const runtime = extractRuntimeHostMeta(frames.length === 1 ? frames[0] : null, state, activeTab);
+    const label = tabText || runtime.name || String(connection?.terminalId || '');
+    const orgId = currentOrgId();
+
+    const pool = [];
+    const seen = new Set();
+    const pushAll = list => {
+      for (const item of list || []) {
+        if (!item?.id || seen.has(item.id)) continue;
+        seen.add(item.id);
+        pool.push(item);
+      }
+    };
+    if (assetsCache.orgId === orgId) pushAll(assetsCache.assets);
+    if (hostLookupOrgId === orgId) pushAll([...hostLookupCache.values()]);
+    pushAll([...connectedAssetsCache.values()].filter(item => !orgId || !item.orgId || item.orgId === orgId));
+    pushAll(collectZTreeAssets());
+
+    const resolved = resolveAssetFromPool({
+      label,
+      tabTitle,
+      runtimeAssetId: runtime.assetId,
+      runtimeAddress: runtime.address,
+      assets: pool,
+    });
+
+    let asset = compactAsset(resolved.asset);
+    let matchStatus = resolved.status;
+    let ambiguousCount = resolved.ambiguousCount;
+
+    if (asset && runtime.comment && !asset.comment) {
+      asset = { ...asset, comment: runtime.comment };
+    }
+    if (asset && runtime.address && !asset.address) {
+      asset = { ...asset, address: runtime.address };
+    }
+
+    if (!asset && matchStatus === 'unmatched') {
+      if (runtime.assetId || runtime.address || runtime.comment) {
+        asset = {
+          id: runtime.assetId,
+          name: runtime.name || label,
+          address: runtime.address,
+          nodes: runtime.nodes,
+          comment: runtime.comment,
+          platform: '',
+          orgName: runtime.orgName,
+          isActive: true,
+        };
+        matchStatus = runtime.assetId ? 'exact' : 'matched';
+      }
+      const cacheReady = assetsCache.fetchedAt > 0 && assetsCache.orgId === orgId;
+      const recentlyFailed = prefetchFailedOrgId === orgId && (Date.now() - prefetchFailedAt) < PREFETCH_RETRY_MS;
+      if (!cacheReady && !recentlyFailed) {
+        if (!asset) matchStatus = 'loading';
+        if (!prefetchTimer && !inFlightAssetsPromise) {
+          prefetchTimer = setTimeout(prefetchAssets, 150);
+        }
+      } else if (cacheReady && (runtime.assetId || assetsCache.partial)) {
+        maybeLookupHostAsset(orgId, { assetId: runtime.assetId, label: tabTitle || label });
+      }
+    }
+
+    return {
+      active: true,
+      tabId,
+      label,
+      tabTitle,
+      connected,
+      splitCount: panes.length,
+      matchStatus,
+      ambiguousCount,
+      runtimeAssetId: runtime.assetId,
+      runtimeAddress: runtime.address,
+      runtimeComment: runtime.comment,
+      asset,
+    };
+  }
+
   function inspectCurrent() {
     if (!LUNA_PATH.test(location.pathname)) return { state: fail('当前页面不是 Luna 终端。') };
     // Bind Alt+K on every visible KoKo iframe even before split/single checks.
     const frames = kokoFrames();
     // Inactive tabs keep their panes mounted, so only rendered ones count.
     const panes = [...document.querySelectorAll(SELECTORS.pane)].filter(rendered);
-    if (panes.length > 1) return { state: fail('当前标签有分屏。') };
-    if (!frames.length) return { state: fail('当前标签没有已连接的 SSH 终端。') };
-    if (frames.length > 1) return { state: fail('当前标签的终端目标不明确。') };
-    if (!document.querySelector(SELECTORS.batchInput)) return { state: fail('Luna 未启用当前标签的 SSH 命令发送。') };
+    if (panes.length > 1) return { state: fail('当前标签有分屏。', inspectHost(frames, panes)) };
+    if (!frames.length) return { state: fail('当前标签没有已连接的 SSH 终端。', inspectHost(frames, panes)) };
+    if (frames.length > 1) return { state: fail('当前标签的终端目标不明确。', inspectHost(frames, panes)) };
+    if (!document.querySelector(SELECTORS.batchInput)) {
+      return { state: fail('Luna 未启用当前标签的 SSH 命令发送。', inspectHost(frames, panes)) };
+    }
 
     const frame = frames[0];
     let frameWindow;
-    try { frameWindow = frame.contentWindow; } catch { return { state: fail('无法读取 KoKo 终端。') }; }
-    if (!frameWindow) return { state: fail('KoKo SSH 终端尚未就绪。') };
+    try { frameWindow = frame.contentWindow; } catch { return { state: fail('无法读取 KoKo 终端。', inspectHost(frames, panes)) }; }
+    if (!frameWindow) return { state: fail('KoKo SSH 终端尚未就绪。', inspectHost(frames, panes)) };
 
     const state = piniaState(frameWindow);
-    if (!state) return { state: fail('无法读取 KoKo 会话状态。') };
+    if (!state) return { state: fail('无法读取 KoKo 会话状态。', inspectHost(frames, panes)) };
 
     const connection = findConnection(state);
+    const host = inspectHost(frames, panes, state, connection);
     if (!connection?.sessionId || !connection.terminalId || !connection.terminal) {
-      return { state: fail('当前 SSH 终端未连接或已断开。') };
+      return { state: fail('当前 SSH 终端未连接或已断开。', host) };
     }
     if (!connection.socket || connection.socket.readyState !== 1) {
-      return { state: fail('当前 SSH 终端未连接或已断开。') };
+      return { state: fail('当前 SSH 终端未连接或已断开。', host) };
     }
-    if (state.terminal?.currentTab) return { state: fail('当前 KoKo 会话目标不明确。') };
+    if (state.terminal?.currentTab) return { state: fail('当前 KoKo 会话目标不明确。', host) };
     const paste = state.clipboard?.defaultAccess?.paste;
     if (paste?.enabled !== true || !Number.isSafeInteger(paste.textLimit) || paste.textLimit < 0) {
-      return { state: fail('KoKo 会话未允许粘贴命令。') };
+      return { state: fail('KoKo 会话未允许粘贴命令。', host) };
     }
 
     bindSocket(connection);
@@ -201,6 +482,7 @@
         target: JSON.stringify([frameToken(frame), connection.sessionId, connection.terminalId]),
         textLimit: paste.textLimit,
         label: activeTabLabel(connection),
+        host,
       },
     };
   }
@@ -448,6 +730,15 @@
 
   // ---- Quick Connect: assets, native zTree connect & tab switching ---------
   let assetsCache = { orgId: '', fetchedAt: 0, assets: [], total: 0, partial: false, key: '' };
+  let hostLookupOrgId = '';
+  const hostLookupCache = new Map();
+  const hostLookupAttempted = new Set();
+  const connectedAssetsCache = new Map();
+  let hostLookupAbort = null;
+  let hostLookupTimer = 0;
+  const PREFETCH_RETRY_MS = 60 * 1000;
+  let prefetchFailedAt = 0;
+  let prefetchFailedOrgId = '';
   let inFlightAssetsPromise = null;
   let inFlightOrgId = '';
   let listAbort = null;
@@ -464,8 +755,60 @@
   function abortAssetRequests() {
     abortSearch();
     if (listAbort) { listAbort.abort(); listAbort = null; }
+    if (hostLookupAbort) { hostLookupAbort.abort(); hostLookupAbort = null; }
+    if (hostLookupTimer) { clearTimeout(hostLookupTimer); hostLookupTimer = 0; }
     if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = 0; }
     if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = 0; }
+  }
+
+  function maybeLookupHostAsset(orgId, { assetId = '', label = '' } = {}) {
+    if (stopped || document.hidden) return;
+    if (hostLookupOrgId !== orgId) {
+      hostLookupOrgId = orgId;
+      hostLookupCache.clear();
+      hostLookupAttempted.clear();
+    }
+    const cleanId = String(assetId || '').trim();
+    const cleanLabel = cleanTabLabel(String(label || ''));
+    const lookupKey = cleanId ? `id:${cleanId}` : (cleanLabel ? `label:${cleanLabel}` : '');
+    if (!lookupKey || hostLookupAttempted.has(lookupKey)) return;
+    const wait = quietUntil - Date.now();
+    if (wait > 0) {
+      if (!hostLookupTimer) {
+        hostLookupTimer = setTimeout(() => { hostLookupTimer = 0; schedule(); }, wait);
+      }
+      return;
+    }
+    hostLookupAttempted.add(lookupKey);
+    const headers = { Accept: 'application/json' };
+    if (orgId) headers['X-JMS-ORG'] = orgId;
+    const controller = new AbortController();
+    if (hostLookupAbort) hostLookupAbort.abort();
+    hostLookupAbort = controller;
+    const url = cleanId
+      ? `/api/v1/perms/users/self/assets/${encodeURIComponent(cleanId)}/`
+      : `/api/v1/perms/users/self/assets/?search=${encodeURIComponent(cleanLabel)}&limit=20`;
+    fetchAssetsPage(url, headers, controller.signal)
+      .then(data => {
+        if (stopped || hostLookupOrgId !== orgId) return;
+        const rows = cleanId
+          ? (data && typeof data === 'object' ? [data] : [])
+          : (Array.isArray(data) ? data : (Array.isArray(data?.results) ? data.results : []));
+        let added = false;
+        for (const item of rows) {
+          const asset = normalizeAsset(item);
+          if (!asset) continue;
+          hostLookupCache.set(asset.id, asset);
+          added = true;
+        }
+        if (added) schedule();
+      })
+      .catch(error => {
+        if (isAbort(error)) hostLookupAttempted.delete(lookupKey);
+      })
+      .finally(() => {
+        if (hostLookupAbort === controller) hostLookupAbort = null;
+      });
   }
 
   function readCookie(name) {
@@ -597,7 +940,18 @@
     if (wait > 0) { prefetchTimer = setTimeout(prefetchAssets, wait); return; }
     const orgId = currentOrgId();
     if (assetsCache.fetchedAt && assetsCache.orgId === orgId) return;
-    fetchAssetList(orgId).catch(() => {});
+    fetchAssetList(orgId)
+      .then(() => {
+        if (prefetchFailedOrgId === orgId) prefetchFailedAt = 0;
+        schedule();
+      })
+      .catch(error => {
+        if (!isAbort(error)) {
+          prefetchFailedOrgId = orgId;
+          prefetchFailedAt = Date.now();
+          schedule();
+        }
+      });
   }
 
   function scheduleRefresh(orgId) {
@@ -611,6 +965,7 @@
       const cachedKey = assetsCache.key;
       fetchAssetList(orgId).then(updated => {
         if (updated.key === cachedKey) return;
+        schedule();
         post({
           tag: ASSETS_RESULT,
           requestId: null,
@@ -683,6 +1038,7 @@
       }
 
       const loaded = await fetchAssetList(orgId, { parallel: true });
+      schedule();
       post({
         tag: ASSETS_RESULT,
         requestId,
@@ -791,6 +1147,7 @@
     // Free the JumpServer API for Luna's own connect requests (asset detail,
     // connection token, KoKo bootstrap) instead of making them queue behind
     // our heavy permission queries.
+    connectedAssetsCache.set(asset.id, asset);
     abortAssetRequests();
     quietUntil = Date.now() + CONNECT_QUIET_MS;
 
@@ -841,25 +1198,25 @@
 
   let timer = 0;
   let last = '';
-  function publish(state) {
+  function publish(state, force = false) {
     if (stopped) return;
     const key = JSON.stringify(state);
-    if (key === last) return;
+    if (!force && key === last) return;
     last = key;
     try {
       window.postMessage({ tag: MESSAGE, state }, location.origin);
     } catch { /* never let a hostile page break the probe */ }
   }
 
-  function run() {
+  function run(force = false) {
     if (stopped) return;
     if (rec && (!rec.connection.socket || rec.connection.socket.readyState !== 1)) {
       stopRecording('disconnected');
     }
     try {
-      publish(sample());
+      publish(sample(), force);
     } catch {
-      publish(fail('无法核实 Luna 或 KoKo 的当前会话。'));
+      publish(fail('无法核实 Luna 或 KoKo 的当前会话。'), force);
     }
   }
 
@@ -902,14 +1259,14 @@
     // cheap in-page tick backs the observer up. It costs no IPC and does not
     // wake the service worker.
     tickTimer = setInterval(() => { if (!document.hidden) run(); }, TICK);
-    if (LUNA_PATH.test(location.pathname)) prefetchTimer = setTimeout(prefetchAssets, 1200);
+    if (LUNA_PATH.test(location.pathname)) prefetchTimer = setTimeout(prefetchAssets, 400);
     run();
   }
 
   addEventListener('message', event => {
     if (stopped || event.source !== window || event.origin !== location.origin) return;
     const tag = event.data?.tag;
-    if (tag === REQUEST) { run(); return; }
+    if (tag === REQUEST) { run(true); return; }
     if (tag === RECORD_START) { startRecording(event.data?.target ?? null); return; }
     if (tag === RECORD_STOP) { stopRecording('user'); return; }
     if (tag === RECORD_DUMP) { dumpBuffer(event.data?.target ?? null); return; }

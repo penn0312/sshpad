@@ -20,6 +20,20 @@ import {
   scoreAsset,
   scoreToken,
 } from '../extension/quick-connect.js';
+import {
+  buildHostPresentation,
+  cleanTabLabel,
+  DEFAULT_HOST_DISPLAY_SETTINGS,
+  deleteHostNote,
+  detectHostTone,
+  findHostNote,
+  hostNoteKey,
+  normalizeHexColor,
+  normalizeHostDisplaySettings,
+  notesForOrigin,
+  resolveAssetFromPool,
+  upsertHostNote,
+} from '../extension/host-identity.js';
 
 const sources = [
   { revision: 'r1', library: { sourceId: 'ops', groups: [
@@ -271,4 +285,133 @@ const openTabs = [
 assert.equal(matchOpenTab(assetPool[1], openTabs)?.tabId, 'View_A');
 assert.equal(matchOpenTab(assetPool[2], openTabs), null);
 
-console.log('Unit checks passed: catalog, filtering, status, empty states, credential detection and redaction, ordering, export, recording utilities, and quick-connect.');
+// Host identity: settings normalization, label cleanup, asset resolution & disambiguation,
+// environment tone detection, custom note persistence, and screen presentation.
+assert.deepEqual(normalizeHostDisplaySettings(undefined), DEFAULT_HOST_DISPLAY_SETTINGS);
+assert.equal(normalizeHostDisplaySettings({ watermarkOpacity: 99, watermarkPosition: 'invalid', watermarkSize: 'xl' }).watermarkOpacity, 35);
+assert.equal(normalizeHostDisplaySettings({ watermarkOpacity: 1 }).watermarkOpacity, 6);
+assert.equal(normalizeHexColor('#FFD43B'), '#ffd43b');
+assert.equal(normalizeHexColor('#f0a'), '#ff00aa');
+assert.equal(normalizeHexColor('red; background:url(x)'), '');
+assert.equal(normalizeHostDisplaySettings({ textColor: '#38E8FF' }).textColor, '#38e8ff');
+assert.equal(normalizeHostDisplaySettings({ textColor: 'javascript:1' }).textColor, '');
+assert.equal(cleanTabLabel('  prod-db-01  × '), 'prod-db-01');
+assert.equal(cleanTabLabel('staging-api\n  ✕'), 'staging-api');
+
+assert.deepEqual(detectHostTone({ name: 'prod-db-01', nodes: ['Production / MySQL'] }), { tone: 'red', envLabel: '生产' });
+assert.deepEqual(detectHostTone({ name: 'pre-prod-api-01' }), { tone: 'amber', envLabel: '预发' });
+assert.deepEqual(detectHostTone({ name: 'staging-db-master' }), { tone: 'amber', envLabel: '预发' });
+assert.deepEqual(detectHostTone({ name: 'dev-mysql-master' }), { tone: 'green', envLabel: '测试' });
+assert.deepEqual(detectHostTone({ name: 'app-01', comment: '核心支付主库' }), { tone: 'red', envLabel: '生产' });
+assert.deepEqual(detectHostTone({ name: 'ops-monitor-01' }), { tone: 'blue', envLabel: '运维' });
+assert.deepEqual(detectHostTone({ name: 'reproduce-box-01' }), { tone: 'default', envLabel: 'SSH' });
+
+const dupPool = [
+  normDb,
+  normalizeAsset({ id: 'uuid-dup-1', name: 'shared-app', address: '10.1.1.1', comment: 'prod A', nodes: [{ name: 'Prod' }] }),
+  normalizeAsset({ id: 'uuid-dup-2', name: 'shared-app', address: '10.1.1.2', comment: 'test B', nodes: [{ name: 'Test' }] }),
+];
+assert.equal(resolveAssetFromPool({ label: 'prod-db-01 ×', assets: dupPool }).asset?.id, 'uuid-db-1');
+assert.equal(resolveAssetFromPool({ label: '10.2.1.25', assets: dupPool }).asset?.id, 'uuid-db-1');
+assert.equal(resolveAssetFromPool({ label: 'root@prod-db-01', assets: dupPool }).asset?.id, 'uuid-db-1');
+assert.equal(resolveAssetFromPool({ label: 'shared-app', assets: dupPool }).status, 'ambiguous');
+assert.equal(resolveAssetFromPool({ label: 'shared-app', assets: dupPool }).ambiguousCount, 2);
+assert.equal(resolveAssetFromPool({ label: 'shared-app', runtimeAddress: '10.1.1.2', assets: dupPool }).asset?.id, 'uuid-dup-2');
+assert.equal(resolveAssetFromPool({ label: 'shared-app (10.1.1.1)', assets: dupPool }).asset?.id, 'uuid-dup-1');
+assert.equal(resolveAssetFromPool({ label: 'anything', runtimeAssetId: 'uuid-dup-2', assets: dupPool }).status, 'exact');
+
+let notesMap = {};
+notesMap = upsertHostNote(notesMap, {
+  origin: 'https://jump.example.com',
+  assetId: 'uuid-db-1',
+  assetName: 'prod-db-01',
+  address: '10.2.1.25',
+  note: '  线上主库\n禁止drop  ',
+  tone: 'red',
+  textColor: '#FFE066',
+});
+notesMap = upsertHostNote(notesMap, {
+  origin: 'https://other.example.com',
+  assetName: 'other-box',
+  note: '另一套环境',
+  tone: 'green',
+});
+assert.equal(Object.keys(notesForOrigin(notesMap, 'https://jump.example.com')).length, 1);
+const keyDb = hostNoteKey('https://jump.example.com', { assetId: 'uuid-db-1' });
+assert.equal(notesMap[keyDb].note, '线上主库 禁止drop');
+assert.equal(findHostNote(notesMap, 'https://jump.example.com', { asset: normDb })?.note, '线上主库 禁止drop');
+
+const pres = buildHostPresentation({
+  host: { active: true, label: 'prod-db-01', connected: true, splitCount: 1, matchStatus: 'matched', asset: normDb },
+  settings: { ...DEFAULT_HOST_DISPLAY_SETTINGS, textColor: '#38e8ff' },
+  notes: notesMap,
+  origin: 'https://jump.example.com',
+});
+assert.equal(pres.visible, true);
+assert.equal(pres.tone, 'red');
+assert.equal(pres.envLabel, '高危');
+assert.equal(pres.textColor, '#ffe066');
+assert.equal(pres.primaryRemark, '线上主库 禁止drop');
+assert.equal(pres.secondaryRemark, 'primary mysql master');
+// Default watermarkContent is 'name': single line (customNote if set, otherwise hostName only).
+assert.equal(pres.watermarkMain, '线上主库 禁止drop');
+assert.equal(pres.watermarkSub, '');
+
+// Global textColor applies when no per-host override is set; default 'name' mode shows hostName only.
+const presGlobalColor = buildHostPresentation({
+  host: { active: true, label: 'prod-db-01', connected: true, splitCount: 1, matchStatus: 'matched', asset: normDb },
+  settings: { ...DEFAULT_HOST_DISPLAY_SETTINGS, textColor: '#38e8ff' },
+  notes: {},
+  origin: 'https://jump.example.com',
+});
+assert.equal(presGlobalColor.textColor, '#38e8ff');
+assert.equal(presGlobalColor.watermarkMain, 'prod-db-01');
+assert.equal(presGlobalColor.watermarkSub, '');
+
+// 'remark' and 'full' watermark modes show JumpServer comment and secondary details (without duplicating embedded IP).
+const presRemark = buildHostPresentation({
+  host: { active: true, label: 'prod-db-01', connected: true, splitCount: 1, matchStatus: 'matched', asset: normDb },
+  settings: { ...DEFAULT_HOST_DISPLAY_SETTINGS, watermarkContent: 'remark' },
+  notes: {},
+  origin: 'https://jump.example.com',
+});
+assert.equal(presRemark.watermarkMain, 'primary mysql master');
+assert.equal(presRemark.watermarkSub, 'prod-db-01');
+
+const presFull = buildHostPresentation({
+  host: {
+    active: true, label: 'joysing-beta-119.8.45.213(10.3.22.250)', connected: true, splitCount: 1, matchStatus: 'matched',
+    asset: { ...normDb, name: 'joysing-beta-119.8.45.213(10.3.22.250)', address: '119.8.45.213' },
+  },
+  settings: { ...DEFAULT_HOST_DISPLAY_SETTINGS, watermarkContent: 'full' },
+  notes: {},
+  origin: 'https://jump.example.com',
+});
+assert.equal(presFull.watermarkMain, 'primary mysql master');
+assert.equal(presFull.watermarkSub, 'joysing-beta-119.8.45.213(10.3.22.250) · Production / Core');
+
+// A per-host record with only a custom font color (empty note, auto tone) is persisted.
+notesMap = upsertHostNote(notesMap, {
+  origin: 'https://jump.example.com',
+  assetId: 'uuid-db-1',
+  assetName: 'prod-db-01',
+  note: '',
+  tone: 'auto',
+  textColor: '#52e09b',
+});
+assert.equal(notesMap[keyDb].textColor, '#52e09b');
+
+// Clearing note + resetting tone to auto + clearing textColor deletes the record cleanly.
+notesMap = upsertHostNote(notesMap, {
+  origin: 'https://jump.example.com',
+  assetId: 'uuid-db-1',
+  assetName: 'prod-db-01',
+  note: '',
+  tone: 'auto',
+  textColor: '',
+});
+assert.equal(notesMap[keyDb], undefined);
+notesMap = deleteHostNote(notesMap, hostNoteKey('https://other.example.com', { name: 'other-box' }));
+assert.equal(Object.keys(notesMap).length, 0);
+
+console.log('Unit checks passed: catalog, filtering, status, empty states, credential detection and redaction, ordering, export, recording utilities, quick-connect, and host-identity.');

@@ -12,9 +12,9 @@ export function lunaOperation(origin, expectedTarget, command, longestInput = 0)
   try {
     const state = typeof window.__lunaQuickSample === 'function' ? window.__lunaQuickSample() : null;
     if (!state) return fail('Luna 页面探测未就绪，请刷新页面。');
-    if (!state.ok) return fail(state.reason);
+    if (!state.ok) return command === null ? { reason: state.reason, host: state.host } : fail(state.reason);
 
-    if (command === null) return { target: state.target, textLimit: state.textLimit };
+    if (command === null) return { target: state.target, textLimit: state.textLimit, host: state.host };
 
     if (state.target !== expectedTarget) return fail('当前 SSH 终端已切换，请重新点击。');
     if (typeof command !== 'string' || !command.trim() || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(command)) {

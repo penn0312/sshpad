@@ -37,7 +37,7 @@ Microsoft Edge Add-ons 开发者注册与扩展上架**完全免费**（无需�
 #### 简体中文（zh-CN）
 - **名称**：`sshpad`
 - **简短说明（Short description，132 字以内）**：
-  `给 JumpServer Luna 终端加一条分组快捷命令栏，支持 Alt+K 快捷搜索连接主机与终端输出录制导出。`
+  `给 JumpServer Luna 终端加分组快捷命令栏、屏幕主机标识与大字水印，支持 Alt+K 快捷连接与终端输出录制导出。`
 - **详细描述（Description）**：
   ```text
   sshpad 是专为 JumpServer Luna Web 终端打造的效率增强扩展（支持 Luna / KoKo v4.10.21）：
@@ -51,7 +51,11 @@ Microsoft Edge Add-ons 开发者注册与扩展上架**完全免费**（无需�
   - 按 Alt+K 或点击底栏「连接」呼出居中搜索浮层，多词模糊搜索主机名、IP、分组或备注。
   - 置顶最近连接资产，支持一键切换已打开终端标签，并通过 Luna 原生资产树通道建连。
 
-  3. 终端输出录制与缓冲导出
+  3. 屏幕主机标识与大字水印
+  - 顶部彩色身份横幅 + 鼠标穿透的终端背景大字水印 + 环境色警示边框，自动区分生产/预发/测试环境，避免多标签搞混机器。
+  - 水印默认简洁单行显示主机名，支持切换显示备注/完整信息，并可自定义全局及单机字体颜色与本地备注。
+
+  4. 终端输出录制与缓冲导出
   - 支持实时录制当前终端输出或导出已有滚动缓冲，自动清洗 ANSI 控制字符，可选自动脱敏后保存为本地 .log 文件。
   - 支持固定目录直写或弹窗选择目录/直接下载。
 
@@ -61,13 +65,14 @@ Microsoft Edge Add-ons 开发者注册与扩展上架**完全免费**（无需�
 #### English（en）
 - **Name**: `sshpad`
 - **Short description**:
-  `Grouped shortcut command bar, Alt+K Quick Connect palette, and terminal output recorder for JumpServer Luna.`
+  `Grouped command bar, screen host banner/watermark, Alt+K Quick Connect, and terminal output recorder for JumpServer Luna.`
 - **Description**:
   ```text
   sshpad enhances JumpServer Luna web terminals (v4.10.21) without modifying the server:
 
   - Grouped Command Bar: Color-coded, collapsible command buttons injected cleanly below the terminal. Verifies the active session target (iframe, sessionId, terminalId) before and after submission to prevent sending commands to the wrong host. Supports single-line commands, send-string sequences (\n, \p), credential confirmation prompts, JSON import/export with diff preview, and drag/keyboard reordering.
   - Quick Connect (Alt+K): Fuzzy multi-token search over permitted JumpServer assets by hostname, IP, node, or comment, with one-click tab switching and native AssetTree connection.
+  - Screen Host Banner & Watermark: Color-coded top host banner, pointer-transparent background watermark, and environment frame border so you never mix up production and test servers. Supports clean single-line hostname or remark modes, per-host local notes, and customizable global/per-host font colors.
   - Terminal Recording & Buffer Export: Capture live terminal output or export the scrollback buffer as clean plain-text .log files (with ANSI stripping and optional secret redaction) to a chosen local directory or browser download.
 
   Privacy-first: Zero external network requests, no telemetry, and scripts run strictly on user-authorized JumpServer origins.
@@ -81,7 +86,7 @@ Microsoft Edge Add-ons 开发者注册与扩展上架**完全免费**（无需�
 1. Purpose & Permissions:
 - "optional_host_permissions" ("https://*/*", "http://*/*") is requested strictly per-origin at runtime only when a user adds their self-hosted JumpServer URL in the extension Options page and confirms the browser permission prompt. No scripts are injected on any other websites.
 - "scripting" dynamically registers and injects the command bar and MAIN-world session probe solely on authorized JumpServer "/luna" pages.
-- "storage" stores user-defined commands, site origins, and recording preferences locally with TRUSTED_CONTEXTS access level. No data is sent to any external server.
+- "storage" stores user-defined commands, site origins, host display preferences/notes, and recording preferences locally with TRUSTED_CONTEXTS access level. No data is sent to any external server.
 
 2. How to Test Without a Private JumpServer Instance:
 This open-source repository includes standalone local HTML fixtures (tests/luna-fixture.html and tests/koko-fixture.html) and automated Playwright tests:

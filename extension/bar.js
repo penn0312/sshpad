@@ -295,6 +295,13 @@
   const CONNECT_ICON = [
     ['path', { d: 'M3 4.5 6.5 8 3 11.5M8.5 11.5H13' }],
   ];
+  const EDIT_ICON = [
+    ['path', { d: 'M11.2 2.6a1.4 1.4 0 0 1 2 2L6 11.8 3 12.6l.8-3 7.4-7Z' }],
+  ];
+  const WATERMARK_ICON = [
+    ['rect', { x: 2.2, y: 3, width: 11.6, height: 10, rx: 1.8 }],
+    ['path', { d: 'M5 7h6M6 10h4' }],
+  ];
 
   const tools = document.createElement('span');
   tools.className = 'tools';
@@ -432,11 +439,516 @@
 
   shadow.append(bar, notice, qcBackdrop);
 
+  // ---- Screen Host Identity UI (top banner + terminal watermark/border) ----
+  // Uses a separate attribute (`data-sshpad-ui`) so existing selectors targeting
+  // `[data-sshpad]` continue to refer unambiguously to the bottom command bar.
+  const bannerHost = document.createElement('div');
+  bannerHost.dataset.sshpadUi = 'banner';
+  bannerHost.setAttribute('aria-label', '当前 SSH 主机标识');
+  bannerHost.hidden = true;
+  const bannerShadow = bannerHost.attachShadow({ mode: 'open' });
+  const bannerSheet = new CSSStyleSheet();
+  bannerSheet.replaceSync(`
+    :host {
+      all: initial; display: block; flex: 0 0 auto; min-width: 0; position: relative; z-index: 950;
+      color-scheme: dark;
+      --bg: #161d26;
+      --sunken: #0f151d;
+      --line: #2f3b4c;
+      --text: #e6edf6;
+      --muted: #98abc2;
+      --pill-bg: #293545;
+      --pill-fg: #e2ecf8;
+      --remark-fg: #f4f8ff;
+      --accent: #7ab3f2;
+      --btn-bg: rgb(255 255 255 / .06);
+      --btn-border: rgb(255 255 255 / .14);
+      font: 12.5px/1.35 system-ui, -apple-system, sans-serif;
+      color: var(--text);
+    }
+    :host([hidden]) { display: none !important; }
+    :host([data-floating]) { position: fixed; top: 0; inset-inline: 0; z-index: 1000; }
+    [hidden] { display: none !important; }
+
+    .hb-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      min-height: 30px; padding: 4px 10px; box-sizing: border-box;
+      background: var(--bg); border-bottom: 2px solid var(--line);
+      transition: background .15s, border-color .15s;
+    }
+    .hb-bar[data-tone="red"] {
+      --bg: #2e1116; --line: #e0525c; --pill-bg: #a3232d; --pill-fg: #fff4f5;
+      --remark-fg: #ffe0e2; --accent: #ff9ca3; --muted: #d6a4a8;
+    }
+    .hb-bar[data-tone="amber"] {
+      --bg: #2a1f0e; --line: #d99b38; --pill-bg: #8a5b14; --pill-fg: #fff8ea;
+      --remark-fg: #ffebc2; --accent: #f3be68; --muted: #cfb58d;
+    }
+    .hb-bar[data-tone="green"] {
+      --bg: #0f261f; --line: #3fa87d; --pill-bg: #176b4c; --pill-fg: #e8fff5;
+      --remark-fg: #c9f7e3; --accent: #6fd3a7; --muted: #93c4b0;
+    }
+    .hb-bar[data-tone="blue"] {
+      --bg: #102035; --line: #4f8de0; --pill-bg: #1d4e89; --pill-fg: #eaf3ff;
+      --remark-fg: #d4e6ff; --accent: #7fb4f5; --muted: #9ab7d9;
+    }
+    .hb-bar[data-tone="purple"] {
+      --bg: #211533; --line: #9f7ae0; --pill-bg: #5a348f; --pill-fg: #f5eeff;
+      --remark-fg: #e7d6ff; --accent: #c3a4f5; --muted: #bca7db;
+    }
+    .hb-bar[data-disconnected="true"] { filter: saturate(.45); }
+
+    .hb-main {
+      display: flex; align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0; overflow: hidden;
+    }
+    .hb-pill {
+      flex: none; padding: 1px 7px; border-radius: 4px; font-size: 11px; font-weight: 700;
+      letter-spacing: .02em; background: var(--pill-bg); color: var(--pill-fg); white-space: nowrap;
+    }
+    .hb-state {
+      flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600;
+      background: rgb(255 255 255 / .08); border: 1px solid rgb(255 255 255 / .18);
+      color: var(--accent); white-space: nowrap;
+    }
+    .hb-remark {
+      flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 13.5px; font-weight: 700; color: var(--remark-fg);
+    }
+    .hb-sep { flex: none; color: var(--muted); opacity: .65; }
+    .hb-name {
+      flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-weight: 600; color: var(--text);
+    }
+    .hb-name[data-primary="true"] { font-size: 13.5px; font-weight: 700; color: var(--remark-fg); }
+    .hb-addr {
+      flex: none; padding: 1px 6px; border-radius: 4px; border: 1px solid rgb(255 255 255 / .12);
+      background: rgb(0 0 0 / .22); color: var(--accent); cursor: pointer;
+      font: 11.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap;
+      transition: background .12s, border-color .12s;
+    }
+    .hb-addr:hover { background: rgb(255 255 255 / .1); border-color: var(--accent); }
+    .hb-nodes {
+      flex: 0 2 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 11.5px; color: var(--muted);
+    }
+    .hb-secondary {
+      flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-size: 11.5px; color: var(--muted); opacity: .9;
+    }
+
+    .hb-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+    .hb-btn {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px;
+      border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--text);
+      font: 11px/1.35 system-ui, -apple-system, sans-serif; cursor: pointer; white-space: nowrap;
+      transition: background .12s, border-color .12s, opacity .12s;
+    }
+    .hb-btn:hover { background: rgb(255 255 255 / .14); border-color: rgb(255 255 255 / .28); }
+    .hb-btn:focus-visible, .hb-addr:focus-visible, .hb-pop input:focus-visible, .hb-pop button:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 1px;
+    }
+    .hb-btn[aria-pressed="true"] {
+      border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+      color: var(--remark-fg);
+    }
+    .hb-btn[aria-pressed="false"] { opacity: .62; }
+    .hb-btn svg {
+      width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor;
+      stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+    }
+
+    .hb-pop {
+      position: absolute; top: calc(100% + 6px); inset-inline-end: 10px; z-index: 2147483640;
+      width: min(360px, calc(100vw - 20px)); box-sizing: border-box;
+      padding: 12px; border-radius: 8px; border: 1px solid #3d4d61;
+      background: #141920; color: #e6edf6; box-shadow: 0 14px 36px rgb(0 0 0 / .55);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .hb-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .hb-pop-title { font-size: 13px; font-weight: 700; }
+    .hb-pop-host {
+      font-size: 11px; color: #8fa2b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .hb-pop-orig {
+      font-size: 11.5px; color: #9ab0c7; padding: 5px 8px; border-radius: 5px;
+      background: #0e1218; border: 1px solid #232c38; overflow-wrap: anywhere;
+    }
+    .hb-pop-input {
+      width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 5px;
+      border: 1px solid #3d4d61; background: #0e1218; color: #e6edf6;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+    }
+    .hb-pop-input:focus { border-color: #6aa4ee; outline: none; }
+    .hb-pop-tones { display: flex; flex-wrap: wrap; gap: 5px; }
+    .hb-tone-btn {
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 5px;
+      border: 1px solid #344356; background: #1c2430; color: #dbe6f5; font-size: 11px; cursor: pointer;
+    }
+    .hb-tone-btn::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--sw, #8fa2b8); }
+    .hb-tone-btn[data-tone="auto"] { --sw: conic-gradient(#e0525c 0 120deg, #e0a34a 120deg 240deg, #48b88a 240deg 360deg); }
+    .hb-tone-btn[data-tone="red"] { --sw: #e0525c; }
+    .hb-tone-btn[data-tone="amber"] { --sw: #e0a34a; }
+    .hb-tone-btn[data-tone="green"] { --sw: #48b88a; }
+    .hb-tone-btn[data-tone="blue"] { --sw: #5a98e6; }
+    .hb-tone-btn[data-tone="purple"] { --sw: #b08ce6; }
+    .hb-tone-btn[aria-pressed="true"] {
+      border-color: #7ab3f2; background: #26354a; box-shadow: inset 0 0 0 1px #7ab3f2;
+    }
+    .hb-pop-color {
+      display: flex; flex-direction: column; gap: 6px;
+      padding-top: 6px; border-top: 1px solid #232c38;
+    }
+    .hb-pop-color-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .hb-pop-color-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+    .hb-pop-color-label { font-size: 11px; color: #8fa2b8; }
+    .hb-swatch {
+      width: 18px; height: 18px; padding: 0; border-radius: 50%;
+      border: 1px solid rgb(255 255 255 / .28); background: var(--sw); cursor: pointer;
+    }
+    .hb-swatch[aria-pressed="true"] {
+      border-color: #fff; box-shadow: 0 0 0 2px #7ab3f2;
+    }
+    .hb-color-auto {
+      padding: 2px 6px; border-radius: 4px; border: 1px solid #344356;
+      background: #1c2430; color: #dbe6f5; font-size: 11px; cursor: pointer;
+    }
+    .hb-color-auto[aria-pressed="true"] {
+      border-color: #7ab3f2; background: #26354a; box-shadow: inset 0 0 0 1px #7ab3f2;
+    }
+    .hb-color-picker {
+      width: 22px; height: 22px; padding: 1px; border-radius: 4px;
+      border: 1px solid #3d4d61; background: #0e1218; cursor: pointer;
+    }
+    .hb-color-hex {
+      font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: #9ab0c7;
+      margin-inline-start: 2px;
+    }
+    .hb-pop-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+    .hb-pop-clear { margin-inline-end: auto; color: #ff9ca0; border-color: #5b2c32; }
+    .hb-pop-save { background: #1d5799; border-color: #6aa4ee; color: #fff; font-weight: 600; }
+    .hb-pop-err { font-size: 11.5px; color: #ff9ca0; }
+
+    @media (max-width: 720px) {
+      .hb-nodes, .hb-secondary { display: none; }
+    }
+    @media (max-width: 480px) {
+      .hb-btn-label { display: none; }
+      .hb-addr { display: none; }
+    }
+  `);
+  bannerShadow.adoptedStyleSheets = [bannerSheet];
+
+  const hbBar = document.createElement('div');
+  hbBar.className = 'hb-bar';
+  const hbMain = document.createElement('div');
+  hbMain.className = 'hb-main';
+  const hbPill = document.createElement('span');
+  hbPill.className = 'hb-pill';
+  const hbStatePill = document.createElement('span');
+  hbStatePill.className = 'hb-state';
+  hbStatePill.hidden = true;
+  const hbRemark = document.createElement('span');
+  hbRemark.className = 'hb-remark';
+  hbRemark.hidden = true;
+  const hbSep = document.createElement('span');
+  hbSep.className = 'hb-sep';
+  hbSep.textContent = '·';
+  hbSep.setAttribute('aria-hidden', 'true');
+  hbSep.hidden = true;
+  const hbName = document.createElement('span');
+  hbName.className = 'hb-name';
+  const hbAddr = document.createElement('button');
+  hbAddr.type = 'button';
+  hbAddr.className = 'hb-addr';
+  hbAddr.setAttribute('aria-label', '复制主机地址');
+  hbAddr.hidden = true;
+  const hbNodes = document.createElement('span');
+  hbNodes.className = 'hb-nodes';
+  hbNodes.hidden = true;
+  const hbSecondary = document.createElement('span');
+  hbSecondary.className = 'hb-secondary';
+  hbSecondary.hidden = true;
+  hbMain.append(hbPill, hbStatePill, hbRemark, hbSep, hbName, hbAddr, hbNodes, hbSecondary);
+
+  const hbActions = document.createElement('div');
+  hbActions.className = 'hb-actions';
+  const hbNoteBtn = document.createElement('button');
+  hbNoteBtn.type = 'button';
+  hbNoteBtn.className = 'hb-btn';
+  hbNoteBtn.setAttribute('aria-label', '编辑当前主机备注');
+  hbNoteBtn.title = '为当前主机设置屏幕备注与警示颜色';
+  const hbNoteBtnLabel = document.createElement('span');
+  hbNoteBtnLabel.className = 'hb-btn-label';
+  hbNoteBtnLabel.textContent = '备注';
+  hbNoteBtn.append(icon(EDIT_ICON), hbNoteBtnLabel);
+
+  const hbWmBtn = document.createElement('button');
+  hbWmBtn.type = 'button';
+  hbWmBtn.className = 'hb-btn';
+  hbWmBtn.setAttribute('aria-label', '切换终端背景水印');
+  hbWmBtn.title = '开启或关闭终端背景大字水印';
+  const hbWmBtnLabel = document.createElement('span');
+  hbWmBtnLabel.className = 'hb-btn-label';
+  hbWmBtnLabel.textContent = '水印';
+  hbWmBtn.append(icon(WATERMARK_ICON), hbWmBtnLabel);
+  hbActions.append(hbNoteBtn, hbWmBtn);
+  hbBar.append(hbMain, hbActions);
+
+  // Inline note editor popover inside the banner's Shadow DOM.
+  const hbPop = document.createElement('form');
+  hbPop.className = 'hb-pop';
+  hbPop.setAttribute('role', 'dialog');
+  hbPop.setAttribute('aria-label', '编辑主机备注');
+  hbPop.hidden = true;
+  const hbPopHead = document.createElement('div');
+  hbPopHead.className = 'hb-pop-head';
+  const hbPopTitle = document.createElement('span');
+  hbPopTitle.className = 'hb-pop-title';
+  hbPopTitle.textContent = '设置屏幕主机备注';
+  const hbPopHost = document.createElement('span');
+  hbPopHost.className = 'hb-pop-host';
+  hbPopHead.append(hbPopTitle, hbPopHost);
+  const hbPopOrig = document.createElement('div');
+  hbPopOrig.className = 'hb-pop-orig';
+  hbPopOrig.hidden = true;
+  const hbPopInput = document.createElement('input');
+  hbPopInput.type = 'text';
+  hbPopInput.className = 'hb-pop-input';
+  hbPopInput.maxLength = 300;
+  hbPopInput.placeholder = '输入醒目备注，如：线上订单主库-勿乱重启';
+  hbPopInput.setAttribute('aria-label', '本地主机备注');
+  const hbPopTones = document.createElement('div');
+  hbPopTones.className = 'hb-pop-tones';
+  const TONE_OPTIONS = [
+    ['auto', '自动识别'],
+    ['red', '红·生产'],
+    ['amber', '黄·预发'],
+    ['green', '绿·测试'],
+    ['blue', '蓝·运维'],
+    ['purple', '紫·标记'],
+    ['default', '默认'],
+  ];
+  const hbToneButtons = new Map();
+  let hbEditorTone = 'auto';
+  for (const [toneValue, toneLabel] of TONE_OPTIONS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hb-tone-btn';
+    btn.dataset.tone = toneValue;
+    btn.textContent = toneLabel;
+    btn.setAttribute('aria-pressed', toneValue === 'auto' ? 'true' : 'false');
+    btn.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      setEditorTone(toneValue);
+    });
+    hbToneButtons.set(toneValue, btn);
+    hbPopTones.append(btn);
+  }
+  const hbPopColor = document.createElement('div');
+  hbPopColor.className = 'hb-pop-color';
+  const hbPopColorHead = document.createElement('div');
+  hbPopColorHead.className = 'hb-pop-color-head';
+  const hbPopColorLabel = document.createElement('span');
+  hbPopColorLabel.className = 'hb-pop-color-label';
+  hbPopColorLabel.textContent = '字体颜色（横幅与水印）';
+  const hbColorHex = document.createElement('span');
+  hbColorHex.className = 'hb-color-hex';
+  hbColorHex.textContent = '跟随默认';
+  hbPopColorHead.append(hbPopColorLabel, hbColorHex);
+  const hbPopColorRow = document.createElement('div');
+  hbPopColorRow.className = 'hb-pop-color-row';
+  const hbColorAutoBtn = document.createElement('button');
+  hbColorAutoBtn.type = 'button';
+  hbColorAutoBtn.className = 'hb-color-auto';
+  hbColorAutoBtn.textContent = '跟随默认';
+  hbColorAutoBtn.setAttribute('aria-pressed', 'true');
+  const FONT_COLOR_PRESETS = [
+    ['#ffffff', '纯白'],
+    ['#ff6b72', '亮红'],
+    ['#ffd43b', '亮黄'],
+    ['#52e09b', '亮绿'],
+    ['#38e8ff', '亮青'],
+    ['#66b2ff', '亮蓝'],
+    ['#cfa8ff', '亮紫'],
+    ['#ff9b42', '亮橙'],
+  ];
+  const hbSwatchButtons = new Map();
+  let hbEditorTextColor = '';
+  hbPopColorRow.append(hbColorAutoBtn);
+  for (const [hex, label] of FONT_COLOR_PRESETS) {
+    const sw = document.createElement('button');
+    sw.type = 'button';
+    sw.className = 'hb-swatch';
+    sw.style.setProperty('--sw', hex);
+    sw.title = `${label} (${hex})`;
+    sw.setAttribute('aria-label', `字体颜色 ${label}`);
+    sw.setAttribute('aria-pressed', 'false');
+    sw.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      setEditorTextColor(hex);
+    });
+    hbSwatchButtons.set(hex, sw);
+    hbPopColorRow.append(sw);
+  }
+  const hbColorPicker = document.createElement('input');
+  hbColorPicker.type = 'color';
+  hbColorPicker.className = 'hb-color-picker';
+  hbColorPicker.value = '#ffd43b';
+  hbColorPicker.title = '自定义任意字体颜色';
+  hbColorPicker.setAttribute('aria-label', '自定义主机字体颜色');
+  hbColorAutoBtn.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    setEditorTextColor('');
+  });
+  hbColorPicker.addEventListener('input', () => {
+    setEditorTextColor(hbColorPicker.value);
+  });
+  hbPopColorRow.append(hbColorPicker);
+  hbPopColor.append(hbPopColorHead, hbPopColorRow);
+
+  const hbPopErr = document.createElement('div');
+  hbPopErr.className = 'hb-pop-err';
+  hbPopErr.hidden = true;
+  const hbPopFoot = document.createElement('div');
+  hbPopFoot.className = 'hb-pop-foot';
+  const hbPopClear = document.createElement('button');
+  hbPopClear.type = 'button';
+  hbPopClear.className = 'hb-btn hb-pop-clear';
+  hbPopClear.textContent = '清除本地备注';
+  const hbPopCancel = document.createElement('button');
+  hbPopCancel.type = 'button';
+  hbPopCancel.className = 'hb-btn';
+  hbPopCancel.textContent = '取消';
+  const hbPopSave = document.createElement('button');
+  hbPopSave.type = 'submit';
+  hbPopSave.className = 'hb-btn hb-pop-save';
+  hbPopSave.textContent = '保存';
+  hbPopFoot.append(hbPopClear, hbPopCancel, hbPopSave);
+  hbPop.append(hbPopHead, hbPopOrig, hbPopInput, hbPopTones, hbPopColor, hbPopErr, hbPopFoot);
+  bannerShadow.append(hbBar, hbPop);
+
+  // Pointer-transparent terminal overlay: large watermark + env accent border.
+  const overlayHost = document.createElement('div');
+  overlayHost.dataset.sshpadUi = 'overlay';
+  overlayHost.setAttribute('aria-hidden', 'true');
+  overlayHost.hidden = true;
+  const overlayShadow = overlayHost.attachShadow({ mode: 'open' });
+  const overlaySheet = new CSSStyleSheet();
+  overlaySheet.replaceSync(`
+    :host {
+      all: initial; position: absolute; inset: 0; z-index: 900;
+      pointer-events: none; user-select: none; overflow: hidden; display: block;
+    }
+    :host([hidden]) { display: none !important; }
+    [hidden] { display: none !important; }
+    .ov-border {
+      position: absolute; inset: 0; box-sizing: border-box; pointer-events: none;
+    }
+    .ov-border[data-tone="red"] {
+      border: 3px solid rgb(232 76 88 / .72);
+      box-shadow: inset 0 0 24px rgb(232 76 88 / .16);
+    }
+    .ov-border[data-tone="amber"] {
+      border: 2px solid rgb(232 168 68 / .62);
+      box-shadow: inset 0 0 18px rgb(232 168 68 / .11);
+    }
+    .ov-border[data-tone="green"] {
+      border: 2px solid rgb(76 196 142 / .48);
+      box-shadow: inset 0 0 14px rgb(76 196 142 / .07);
+    }
+    .ov-border[data-tone="blue"] {
+      border: 2px solid rgb(106 164 238 / .44);
+      box-shadow: inset 0 0 14px rgb(106 164 238 / .07);
+    }
+    .ov-border[data-tone="purple"] {
+      border: 2px solid rgb(186 153 232 / .48);
+      box-shadow: inset 0 0 14px rgb(186 153 232 / .08);
+    }
+    .ov-border[data-tone="default"] {
+      border: 1px solid rgb(143 162 184 / .22);
+    }
+
+    .ov-wm {
+      position: absolute; inset: 0; box-sizing: border-box; pointer-events: none;
+      display: flex; align-items: center; justify-content: center; text-align: center;
+      padding: 24px 36px;
+      font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--wm-color, #dce6f2);
+      opacity: var(--wm-opacity, .14);
+    }
+    .ov-wm[data-pos="bottom-right"] {
+      align-items: flex-end; justify-content: flex-end; text-align: right; padding: 18px 26px;
+    }
+    .ov-wm[data-pos="top-right"] {
+      align-items: flex-start; justify-content: flex-end; text-align: right; padding: 16px 26px;
+    }
+    .ov-wm[data-tone="red"] { --wm-color: #ff7c84; }
+    .ov-wm[data-tone="amber"] { --wm-color: #f5c36c; }
+    .ov-wm[data-tone="green"] { --wm-color: #6ce0ae; }
+    .ov-wm[data-tone="blue"] { --wm-color: #82b9fa; }
+    .ov-wm[data-tone="purple"] { --wm-color: #caa9f8; }
+    .ov-wm[data-tone="default"] { --wm-color: #dce6f2; }
+
+    .ov-wm-box { max-width: min(92%, 1120px); display: flex; flex-direction: column; gap: 6px; }
+    .ov-wm-main {
+      font-weight: 800; line-height: 1.18; letter-spacing: .02em;
+      overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .ov-wm-sub {
+      font-weight: 600; line-height: 1.3; opacity: .88;
+      font-family: ui-monospace, SFMono-Regular, Menlo, system-ui, sans-serif;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .ov-wm[data-size="small"] .ov-wm-main { font-size: clamp(18px, 2.4vw, 28px); }
+    .ov-wm[data-size="small"] .ov-wm-sub { font-size: clamp(11px, 1.2vw, 14px); }
+    .ov-wm[data-size="medium"] .ov-wm-main { font-size: clamp(24px, 3.6vw, 44px); }
+    .ov-wm[data-size="medium"] .ov-wm-sub { font-size: clamp(13px, 1.5vw, 17px); }
+    .ov-wm[data-size="large"] .ov-wm-main { font-size: clamp(32px, 5vw, 62px); }
+    .ov-wm[data-size="large"] .ov-wm-sub { font-size: clamp(15px, 1.9vw, 22px); }
+  `);
+  overlayShadow.adoptedStyleSheets = [overlaySheet];
+
+  const ovBorder = document.createElement('div');
+  ovBorder.className = 'ov-border';
+  const ovWm = document.createElement('div');
+  ovWm.className = 'ov-wm';
+  const ovWmBox = document.createElement('div');
+  ovWmBox.className = 'ov-wm-box';
+  const ovWmMain = document.createElement('div');
+  ovWmMain.className = 'ov-wm-main';
+  const ovWmSub = document.createElement('div');
+  ovWmSub.className = 'ov-wm-sub';
+  ovWmBox.append(ovWmMain, ovWmSub);
+  ovWm.append(ovWmBox);
+  overlayShadow.append(ovBorder, ovWm);
+
   let detached = false;
+  let authorized = false;
   let catalog = { groups: [], total: 0 };
   let filtered = catalog;
   let rows = [];
   let status = {};
+  let activeHost = null;
+  let hostDisplaySettings = {
+    enabled: true,
+    showBanner: true,
+    showWatermark: true,
+    showBorder: true,
+    watermarkContent: 'name',
+    watermarkPosition: 'center',
+    watermarkOpacity: 14,
+    watermarkSize: 'medium',
+    autoColorByEnv: true,
+    textColor: '',
+  };
+  let hostNotes = {};
+  let currentHostPresentation = { visible: false };
+  let noteEditorOpen = false;
+  let noteEditorTarget = null;
+  let noteEditorSaving = false;
+  let copyAddrTimer = 0;
   let revisionKey;
   let loading = true;
   let executing = false;
@@ -620,15 +1132,455 @@
 
   function stop() {
     detached = true;
+    authorized = false;
     life.abort();
     if (catalogTimer) { clearTimeout(catalogTimer); catalogTimer = 0; }
     if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = 0; }
     if (recordingTickTimer) { clearInterval(recordingTickTimer); recordingTickTimer = 0; }
     if (qcSearchTimer) { clearTimeout(qcSearchTimer); qcSearchTimer = 0; }
+    if (copyAddrTimer) { clearTimeout(copyAddrTimer); copyAddrTimer = 0; }
     qcOpen = false;
     qcBackdrop.hidden = true;
+    closeNoteEditor(false);
     disarm();
   }
+
+  function removeAllHosts() {
+    host.remove();
+    bannerHost.remove();
+    overlayHost.remove();
+  }
+
+  // ---- Screen Host Identity helpers (mirrored from host-identity.js) -------
+  const HB_PREPROD_RE = /(?:^|[^a-z])(pre[-_ ]?prod|preprod)(?=[^a-z]|$)/i;
+  const HB_PREPROD_CJK_RE = /准生产/;
+  const HB_PROD_PRIMARY_RE = /(?:^|[^a-z])(prod|prd|production|online)(?=[^a-z]|$)/i;
+  const HB_PROD_CJK_RE = /生产|线上|正式/;
+  const HB_STAGING_RE = /(?:^|[^a-z])(staging|stage|stg|uat|canary|gray|grey|beta)(?=[^a-z]|$)/i;
+  const HB_STAGING_CJK_RE = /预发|灰度|演练|仿真|压测/;
+  const HB_DEV_TEST_RE = /(?:^|[^a-z])(dev|develop|development|test|testing|tst|qa|sandbox|local|demo)(?=[^a-z]|$)/i;
+  const HB_DEV_TEST_CJK_RE = /测试|开发|联调|沙箱|本地|实验/;
+  const HB_PROD_SECONDARY_RE = /(?:^|[^a-z])(master|primary)(?=[^a-z]|$)/i;
+  const HB_PROD_SECONDARY_CJK_RE = /主库|核心|支付|交易/;
+  const HB_INFRA_RE = /(?:^|[^a-z])(ops|infra|monitor|observability|bastion|jump|jenkins|gitlab)(?=[^a-z]|$)/i;
+  const HB_INFRA_CJK_RE = /运维|监控|跳板|堡垒/;
+  const HB_MANUAL_LABELS = { red: '高危', amber: '警示', green: '测试', blue: '运维', purple: '标记', default: 'SSH' };
+
+  function cleanHostLabel(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/\s+/g, ' ').trim().replace(/(?:\s*[×✕✖╳])+$/u, '').trim();
+  }
+
+  function sanitizeHostNote(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.replace(/[\r\n\t]+/g, ' ').replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  }
+
+  function normalizeHexColor(value) {
+    if (typeof value !== 'string') return '';
+    const trimmed = value.trim();
+    if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+      const [, r, g, b] = trimmed.toLowerCase();
+      return `#${r}${r}${g}${g}${b}${b}`;
+    }
+    return '';
+  }
+
+  function lookupLocalHostNote(hostInfo) {
+    if (!hostNotes || typeof hostNotes !== 'object' || !hostInfo) return null;
+    const origin = location.origin;
+    const assetId = hostInfo.asset?.id || hostInfo.runtimeAssetId || '';
+    if (assetId) {
+      const byId = hostNotes[`${origin}::id:${assetId}`];
+      if (byId) return byId;
+    }
+    const names = [hostInfo.asset?.name, hostInfo.label, hostInfo.tabTitle]
+      .map(value => cleanHostLabel(String(value || '')))
+      .filter(Boolean);
+    for (const name of names) {
+      const byName = hostNotes[`${origin}::name:${name}`];
+      if (byName) return byName;
+    }
+    return null;
+  }
+
+  function detectEnvTone({ name = '', comment = '', note = '', nodes = [], orgName = '' }) {
+    const text = [note, comment, Array.isArray(nodes) ? nodes.join(' ') : '', name, orgName].filter(Boolean).join(' ');
+    if (!text) return { tone: 'default', envLabel: 'SSH' };
+    if (HB_PREPROD_RE.test(text) || HB_PREPROD_CJK_RE.test(text)) return { tone: 'amber', envLabel: '预发' };
+    if (HB_PROD_PRIMARY_RE.test(text) || HB_PROD_CJK_RE.test(text)) return { tone: 'red', envLabel: '生产' };
+    if (HB_STAGING_RE.test(text) || HB_STAGING_CJK_RE.test(text)) return { tone: 'amber', envLabel: '预发' };
+    if (HB_DEV_TEST_RE.test(text) || HB_DEV_TEST_CJK_RE.test(text)) return { tone: 'green', envLabel: '测试' };
+    if (HB_PROD_SECONDARY_RE.test(text) || HB_PROD_SECONDARY_CJK_RE.test(text)) return { tone: 'red', envLabel: '生产' };
+    if (HB_INFRA_RE.test(text) || HB_INFRA_CJK_RE.test(text)) return { tone: 'blue', envLabel: '运维' };
+    return { tone: 'default', envLabel: 'SSH' };
+  }
+
+  function computeHostPresentation() {
+    if (!authorized || !hostDisplaySettings.enabled || !activeHost || !activeHost.active) {
+      return { visible: false };
+    }
+    const asset = activeHost.asset || null;
+    const noteRecord = lookupLocalHostNote(activeHost);
+    const hostName = cleanHostLabel(String(asset?.name || activeHost.label || activeHost.tabTitle || '')) || 'SSH';
+    const address = String(asset?.address || activeHost.runtimeAddress || '').trim();
+    const nodes = Array.isArray(asset?.nodes) ? asset.nodes.filter(Boolean) : [];
+    const nodesText = nodes.join(' / ');
+    const jumpComment = sanitizeHostNote(String(asset?.comment || activeHost.runtimeComment || ''));
+    const customNote = noteRecord?.note || '';
+    const primaryRemark = customNote || jumpComment;
+    const secondaryRemark = customNote && jumpComment && customNote !== jumpComment ? jumpComment : '';
+
+    let tone = 'default';
+    let envLabel = 'SSH';
+    if (noteRecord && noteRecord.tone && noteRecord.tone !== 'auto') {
+      tone = noteRecord.tone;
+      envLabel = HB_MANUAL_LABELS[tone] || 'SSH';
+    } else if (hostDisplaySettings.autoColorByEnv !== false) {
+      const detected = detectEnvTone({
+        name: hostName,
+        comment: jumpComment,
+        note: customNote,
+        nodes,
+        orgName: asset?.orgName || '',
+      });
+      tone = detected.tone;
+      envLabel = detected.envLabel;
+    }
+
+    const connected = activeHost.connected !== false;
+    const splitCount = Math.max(0, Number(activeHost.splitCount) || 0);
+    const matchStatus = activeHost.matchStatus || (asset ? 'matched' : 'unmatched');
+    const ambiguousCount = Math.max(0, Number(activeHost.ambiguousCount) || 0);
+
+    const wmMode = hostDisplaySettings.watermarkContent || 'name';
+    let watermarkMain = customNote || hostName;
+    let watermarkSub = '';
+    if (wmMode === 'remark') {
+      watermarkMain = primaryRemark || hostName;
+      watermarkSub = primaryRemark && primaryRemark !== hostName ? hostName : '';
+    } else if (wmMode === 'full') {
+      watermarkMain = primaryRemark || hostName;
+      const subParts = [];
+      if (primaryRemark) subParts.push(hostName);
+      if (address && address !== watermarkMain && !hostName.includes(address)) subParts.push(address);
+      if (nodesText) subParts.push(nodesText);
+      if (splitCount > 1) subParts.push('分屏');
+      if (!connected) subParts.push('已断开');
+      watermarkSub = subParts.join(' · ');
+    }
+
+    return {
+      visible: true,
+      tone,
+      envLabel,
+      textColor: normalizeHexColor(noteRecord?.textColor) || normalizeHexColor(hostDisplaySettings.textColor),
+      hostName,
+      address,
+      nodesText,
+      jumpComment,
+      customNote,
+      primaryRemark,
+      secondaryRemark,
+      watermarkMain,
+      watermarkSub,
+      connected,
+      splitCount,
+      matchStatus,
+      ambiguousCount,
+      noteRecord,
+      noteKeyTarget: {
+        assetId: asset?.id || activeHost.runtimeAssetId || '',
+        name: hostName,
+        address,
+        tabId: activeHost.tabId || '',
+      },
+    };
+  }
+
+  function setEditorTone(tone) {
+    hbEditorTone = hbToneButtons.has(tone) ? tone : 'auto';
+    for (const [value, btn] of hbToneButtons) {
+      btn.setAttribute('aria-pressed', value === hbEditorTone ? 'true' : 'false');
+    }
+  }
+
+  function setEditorTextColor(color) {
+    hbEditorTextColor = normalizeHexColor(color);
+    hbColorAutoBtn.setAttribute('aria-pressed', hbEditorTextColor ? 'false' : 'true');
+    for (const [hex, sw] of hbSwatchButtons) {
+      sw.setAttribute('aria-pressed', hex === hbEditorTextColor ? 'true' : 'false');
+    }
+    if (hbEditorTextColor) {
+      hbColorPicker.value = hbEditorTextColor;
+      hbColorHex.textContent = hbEditorTextColor;
+      hbColorHex.style.color = hbEditorTextColor;
+    } else {
+      hbColorHex.textContent = '跟随默认';
+      hbColorHex.style.color = '';
+    }
+  }
+
+  function closeNoteEditor(restoreFocus = false) {
+    if (!noteEditorOpen) return;
+    noteEditorOpen = false;
+    noteEditorTarget = null;
+    hbPop.hidden = true;
+    hbPopErr.hidden = true;
+    hbPopErr.textContent = '';
+    if (restoreFocus) window.postMessage({ tag: 'sshpad/focus-terminal' }, location.origin);
+  }
+
+  function openNoteEditor() {
+    if (detached || orphaned || !currentHostPresentation.visible) return;
+    const pres = currentHostPresentation;
+    noteEditorTarget = {
+      key: pres.noteRecord?.key || null,
+      assetId: pres.noteKeyTarget.assetId,
+      assetName: pres.noteKeyTarget.name,
+      address: pres.noteKeyTarget.address,
+      tabId: pres.noteKeyTarget.tabId,
+    };
+    hbPopHost.textContent = pres.address && pres.address !== pres.hostName
+      ? `${pres.hostName} · ${pres.address}`
+      : pres.hostName;
+    if (pres.jumpComment) {
+      hbPopOrig.textContent = `JumpServer 原备注：${pres.jumpComment}`;
+      hbPopOrig.hidden = false;
+    } else {
+      hbPopOrig.hidden = true;
+    }
+    hbPopInput.value = pres.customNote || '';
+    setEditorTone(pres.noteRecord?.tone || 'auto');
+    setEditorTextColor(pres.noteRecord?.textColor || '');
+    hbPopClear.hidden = !pres.noteRecord;
+    hbPopErr.hidden = true;
+    hbPopErr.textContent = '';
+    noteEditorOpen = true;
+    hbPop.hidden = false;
+    hbPopInput.focus();
+    hbPopInput.select();
+  }
+
+  async function saveNoteEditor({ clear = false } = {}) {
+    if (noteEditorSaving || !noteEditorTarget) return;
+    noteEditorSaving = true;
+    hbPopSave.disabled = true;
+    hbPopClear.disabled = true;
+    hbPopErr.hidden = true;
+    try {
+      const res = await send({
+        type: 'save-host-note',
+        key: noteEditorTarget.key,
+        assetId: noteEditorTarget.assetId,
+        assetName: noteEditorTarget.assetName,
+        address: noteEditorTarget.address,
+        note: clear ? '' : hbPopInput.value,
+        tone: clear ? 'auto' : hbEditorTone,
+        textColor: clear ? '' : hbEditorTextColor,
+      });
+      if (!res?.ok) {
+        hbPopErr.textContent = res?.reason || '保存主机备注失败。';
+        hbPopErr.hidden = false;
+        return;
+      }
+      if (res.hostNotes) hostNotes = res.hostNotes;
+      closeNoteEditor(true);
+      paintHostUI();
+    } finally {
+      noteEditorSaving = false;
+      hbPopSave.disabled = false;
+      hbPopClear.disabled = false;
+    }
+  }
+
+  function paintHostUI() {
+    const pres = computeHostPresentation();
+    currentHostPresentation = pres;
+
+    // Close the inline editor if the active host switched out from under it,
+    // so a note typed for host A can never be saved onto host B.
+    if (noteEditorOpen && noteEditorTarget) {
+      const sameTarget = pres.visible &&
+        pres.noteKeyTarget.tabId === noteEditorTarget.tabId &&
+        pres.noteKeyTarget.assetId === noteEditorTarget.assetId &&
+        pres.noteKeyTarget.name === noteEditorTarget.assetName;
+      if (!sameTarget) closeNoteEditor(false);
+    }
+
+    if (!pres.visible) {
+      bannerHost.hidden = true;
+      overlayHost.hidden = true;
+      return;
+    }
+
+    const container = mountPoint();
+    const showBanner = hostDisplaySettings.showBanner !== false;
+    if (showBanner) {
+      bannerHost.toggleAttribute('data-floating', !container);
+      const bannerParent = container || document.body;
+      if (bannerHost.parentNode !== bannerParent || (container && bannerParent.firstElementChild !== bannerHost)) {
+        bannerParent.prepend(bannerHost);
+      }
+      bannerHost.hidden = false;
+
+      hbBar.dataset.tone = pres.tone;
+      hbBar.dataset.disconnected = String(!pres.connected);
+      if (pres.textColor) hbBar.style.setProperty('--remark-fg', pres.textColor);
+      else hbBar.style.removeProperty('--remark-fg');
+      hbPill.textContent = pres.envLabel;
+
+      const stateLabels = [];
+      if (!pres.connected) stateLabels.push('已断开');
+      if (pres.splitCount > 1) stateLabels.push(`分屏×${pres.splitCount}`);
+      if (pres.matchStatus === 'ambiguous') stateLabels.push(`重名×${pres.ambiguousCount}`);
+      if (stateLabels.length) {
+        hbStatePill.textContent = stateLabels.join(' · ');
+        hbStatePill.title = pres.matchStatus === 'ambiguous'
+          ? `检测到 ${pres.ambiguousCount} 台同名资产，为避免张冠李戴未自动展示资产备注`
+          : stateLabels.join(' · ');
+        hbStatePill.hidden = false;
+      } else {
+        hbStatePill.hidden = true;
+      }
+
+      if (pres.primaryRemark) {
+        hbRemark.textContent = pres.primaryRemark;
+        hbRemark.title = pres.secondaryRemark
+          ? `本地备注：${pres.primaryRemark}\nJumpServer 原备注：${pres.secondaryRemark}`
+          : pres.primaryRemark;
+        hbRemark.hidden = false;
+        hbSep.hidden = false;
+        hbName.dataset.primary = 'false';
+      } else {
+        hbRemark.hidden = true;
+        hbSep.hidden = true;
+        hbName.dataset.primary = 'true';
+      }
+
+      hbName.textContent = pres.hostName;
+      hbName.title = [pres.hostName, pres.address, pres.nodesText, pres.primaryRemark].filter(Boolean).join(' · ');
+
+      if (pres.address && pres.address !== pres.hostName) {
+        if (copyAddrTimer && hbAddr.dataset.addr !== pres.address) {
+          clearTimeout(copyAddrTimer);
+          copyAddrTimer = 0;
+        }
+        if (!copyAddrTimer) hbAddr.textContent = pres.address;
+        hbAddr.dataset.addr = pres.address;
+        hbAddr.title = `点击复制 IP：${pres.address}`;
+        hbAddr.hidden = false;
+      } else {
+        if (copyAddrTimer) { clearTimeout(copyAddrTimer); copyAddrTimer = 0; }
+        hbAddr.dataset.addr = '';
+        hbAddr.hidden = true;
+      }
+
+      if (pres.nodesText) {
+        hbNodes.textContent = pres.nodesText;
+        hbNodes.title = pres.nodesText;
+        hbNodes.hidden = false;
+      } else {
+        hbNodes.hidden = true;
+      }
+
+      if (pres.secondaryRemark) {
+        hbSecondary.textContent = `(${pres.secondaryRemark})`;
+        hbSecondary.title = `JumpServer 原备注：${pres.secondaryRemark}`;
+        hbSecondary.hidden = false;
+      } else {
+        hbSecondary.hidden = true;
+      }
+
+      hbWmBtn.setAttribute('aria-pressed', String(hostDisplaySettings.showWatermark !== false));
+    } else {
+      bannerHost.hidden = true;
+      closeNoteEditor(false);
+    }
+
+    const showWm = hostDisplaySettings.showWatermark !== false;
+    const showBorder = hostDisplaySettings.showBorder !== false;
+    const contentWindows = container?.querySelector?.('.content-windows') || document.querySelector('.content-windows');
+    if (contentWindows && (showWm || showBorder)) {
+      if (overlayHost.parentNode !== contentWindows) contentWindows.append(overlayHost);
+      overlayHost.hidden = false;
+
+      ovBorder.hidden = !showBorder;
+      ovBorder.dataset.tone = pres.tone;
+
+      ovWm.hidden = !showWm;
+      ovWm.dataset.tone = pres.tone;
+      ovWm.dataset.pos = hostDisplaySettings.watermarkPosition || 'center';
+      ovWm.dataset.size = hostDisplaySettings.watermarkSize || 'medium';
+      const opacity = Math.min(35, Math.max(6, Number(hostDisplaySettings.watermarkOpacity) || 14));
+      ovWm.style.setProperty('--wm-opacity', String(opacity / 100));
+      if (pres.textColor) ovWm.style.setProperty('--wm-color', pres.textColor);
+      else ovWm.style.removeProperty('--wm-color');
+      ovWmMain.textContent = pres.watermarkMain;
+      ovWmSub.textContent = pres.watermarkSub;
+      ovWmSub.hidden = !pres.watermarkSub;
+    } else {
+      overlayHost.hidden = true;
+    }
+  }
+
+  hbAddr.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    const addr = hbAddr.dataset.addr || '';
+    if (!addr) return;
+    navigator.clipboard?.writeText?.(addr).then(() => {
+      if (copyAddrTimer) clearTimeout(copyAddrTimer);
+      hbAddr.textContent = '已复制';
+      copyAddrTimer = setTimeout(() => {
+        copyAddrTimer = 0;
+        hbAddr.textContent = hbAddr.dataset.addr || addr;
+      }, 1400);
+    }).catch(() => {});
+  });
+
+  hbNoteBtn.addEventListener('click', event => {
+    if (!event.isTrusted) return;
+    if (noteEditorOpen) closeNoteEditor(true);
+    else openNoteEditor();
+  });
+
+  hbWmBtn.addEventListener('click', async event => {
+    if (!event.isTrusted) return;
+    const nextVisible = !(hostDisplaySettings.showWatermark !== false);
+    hostDisplaySettings = { ...hostDisplaySettings, showWatermark: nextVisible };
+    paintHostUI();
+    const res = await send({ type: 'host-display-settings', showWatermark: nextVisible });
+    if (res?.hostDisplay) {
+      hostDisplaySettings = res.hostDisplay;
+      paintHostUI();
+    }
+    window.postMessage({ tag: 'sshpad/focus-terminal' }, location.origin);
+  });
+
+  hbPop.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!event.isTrusted) return;
+    saveNoteEditor({ clear: false });
+  });
+  hbPopCancel.addEventListener('click', event => {
+    if (event.isTrusted) closeNoteEditor(true);
+  });
+  hbPopClear.addEventListener('click', event => {
+    if (event.isTrusted) saveNoteEditor({ clear: true });
+  });
+  hbPop.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeNoteEditor(true);
+    }
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!noteEditorOpen) return;
+    if (event.composedPath().includes(bannerHost)) return;
+    closeNoteEditor(false);
+  }, { capture: true, signal: life.signal });
 
   // After the extension is reloaded or updated, an older instance in the page
   // either gets superseded by the newly injected bar or stops cleanly here.
@@ -850,9 +1802,11 @@
     const next = await send({ type: 'status', knownRevision: revisionKey });
     if (detached) return;
     if (next.unauthorized || !/(^|\/)luna(?:\/|$)/.test(location.pathname)) {
-      host.remove();
+      authorized = false;
+      removeAllHosts();
       return;
     }
+    authorized = true;
     loading = false;
     if (next.catalog) {
       revisionKey = next.revisionKey;
@@ -868,18 +1822,22 @@
     syncChromeColor();
     status = Object.assign({}, status, next);
     if (next.recording) recordingSettings = next.recording;
+    if (next.hostDisplay) hostDisplaySettings = next.hostDisplay;
+    if (next.hostNotes) hostNotes = next.hostNotes;
+    if (next.host !== undefined) activeHost = next.host;
     paintRows();
     paintRecorder();
     paintStatus();
+    paintHostUI();
   }
 
   // Tear down any previous bar instance before attaching our own listeners, so
   // hot-reloading the extension swaps the bar in place without a page refresh.
   document.dispatchEvent(new CustomEvent('sshpad:supersede'));
-  for (const stale of document.querySelectorAll('aside[data-sshpad]')) stale.remove();
+  for (const stale of document.querySelectorAll('aside[data-sshpad], [data-sshpad-ui]')) stale.remove();
   document.addEventListener('sshpad:supersede', () => {
     stop();
-    host.remove();
+    removeAllHosts();
   }, { signal: life.signal });
 
   function sendRecordingPort(payload) {
@@ -1363,6 +2321,7 @@
 
   function openQuickConnect() {
     if (detached || orphaned) return;
+    closeNoteEditor(false);
     qcOpen = true;
     qcError = '';
     qcSelectedIndex = 0;
@@ -1580,9 +2539,11 @@
     };
     const revisionKeyBefore = status.revisionKey;
     status = Object.assign({}, status, next, { revisionKey: revisionKeyBefore });
+    if (state.host !== undefined) activeHost = state.host;
     paintRows();
     paintRecorder();
     paintStatus();
+    paintHostUI();
     // A terminal appearing or disappearing can change which commands apply.
     if (catalogTimer) return;
     catalogTimer = setTimeout(() => { catalogTimer = 0; sync(); }, 300);
@@ -1603,7 +2564,7 @@
       // instead of waiting for the next user interaction.
       if (message.type === 'detach') {
         stop();
-        host.remove();
+        removeAllHosts();
         return;
       }
       if (message.type === 'toggle-quick-connect') {
@@ -1618,6 +2579,9 @@
         recordingSettings = message.recording;
         paintRecorder();
       }
+      if (message.hostDisplay) hostDisplaySettings = message.hostDisplay;
+      if (message.hostNotes) hostNotes = message.hostNotes;
+      if (message.hostDisplay || message.hostNotes) paintHostUI();
       if (message.catalog) {
         revisionKey = message.revisionKey;
         status.revisionKey = message.revisionKey;
@@ -1653,8 +2617,8 @@
       return;
     }
     if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (qcOpen) return;
-    const active = shadow.activeElement || document.activeElement;
+    if (qcOpen || noteEditorOpen) return;
+    const active = bannerShadow.activeElement || shadow.activeElement || document.activeElement;
     if (active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName))) return;
     event.preventDefault();
     openSearch();
@@ -1666,11 +2630,12 @@
   }, { signal: life.signal });
 
   if (/(^|\/)luna(?:\/|$)/.test(location.pathname)) {
-    if (!document.documentElement.hasAttribute('data-sshpad-layout')) {
-      document.documentElement.setAttribute('data-sshpad-layout', '');
+    if (document.documentElement.getAttribute('data-sshpad-layout') !== '2') {
+      document.documentElement.setAttribute('data-sshpad-layout', '2');
       const layout = new CSSStyleSheet();
-      // Let the terminal shrink so the bar never overlaps it.
-      layout.replaceSync(':has(> [data-sshpad]) > .content-windows { min-height: 0; }');
+      // Let the terminal shrink so top/bottom bars never overlap it, and anchor
+      // the pointer-transparent host overlay to the terminal viewport.
+      layout.replaceSync(':has(> [data-sshpad]) > .content-windows { min-height: 0; position: relative; }');
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, layout];
     }
     window.postMessage({ tag: 'sshpad/sample' }, location.origin);

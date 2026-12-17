@@ -69,6 +69,34 @@ const fixtureAssets = [
     is_active: false,
     connectivity: { value: 'err', label: 'Err' },
   },
+  {
+    id: 'asset-dup-1',
+    name: 'dup-host',
+    address: '10.5.0.1',
+    platform: { id: 1, name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ id: 'node-5', name: 'Cluster / Alpha' }],
+    comment: 'cluster alpha',
+    org_id: 'org-test-1',
+    org_name: 'Default',
+    is_active: true,
+    connectivity: { value: 'ok', label: 'OK' },
+  },
+  {
+    id: 'asset-dup-2',
+    name: 'dup-host',
+    address: '10.5.0.2',
+    platform: { id: 1, name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ id: 'node-6', name: 'Cluster / Beta' }],
+    comment: 'cluster beta',
+    org_id: 'org-test-1',
+    org_name: 'Default',
+    is_active: true,
+    connectivity: { value: 'ok', label: 'OK' },
+  },
 ];
 const serveFixture = (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -128,6 +156,7 @@ try {
   const denied = await unpacked.newPage();
   await denied.goto(`${origin}/luna/`);
   assert.equal(await denied.locator('[data-sshpad]').count(), 0);
+  assert.equal(await denied.locator('[data-sshpad-ui]').count(), 0);
   await unpacked.close();
 
   await cp(source, extension, { recursive: true });
@@ -662,6 +691,8 @@ try {
   await until(async () => await page.locator('[data-sshpad]').evaluate(
     bar => getComputedStyle(bar).backgroundColor === 'rgb(18, 22, 29)'), 'Hot-reloaded bar adopts Luna footer dark colour');
   assert.equal(await page.locator('[data-sshpad]').count(), 1, 'Only one bar remains after hot-reload');
+  assert.equal(await page.locator('[data-sshpad-ui="banner"]').count(), 1, 'Only one host banner remains after hot-reload');
+  assert.equal(await page.locator('[data-sshpad-ui="overlay"]').count(), 1, 'Only one terminal overlay remains after hot-reload');
   const beforeHotClick = (await received()).length;
   await click('Fixture date');
   await until(async () => (await received()).length === beforeHotClick + 1, 'Hot-reloaded bar submits without page refresh');
@@ -995,9 +1026,141 @@ try {
   await qcInput.press('Escape');
   await qcDialog.waitFor({ state: 'hidden' });
 
+  // ---- Screen Host Identity: top banner, watermark, border, custom notes, disambiguation ----
+  // Currently active tab is Tab B, which matches asset-tab-b (Production / Web, comment "web node").
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const banner = page.locator('[data-sshpad-ui="banner"]');
+  const overlay = page.locator('[data-sshpad-ui="overlay"]');
+  await banner.waitFor();
+  await overlay.waitFor();
+  await until(async () => page.evaluate(() => {
+    const b = document.querySelector('[data-sshpad-ui="banner"]')?.shadowRoot;
+    const o = document.querySelector('[data-sshpad-ui="overlay"]')?.shadowRoot;
+    return b?.querySelector('.hb-bar')?.dataset.tone === 'red' &&
+      b?.querySelector('.hb-pill')?.textContent === '生产' &&
+      b?.querySelector('.hb-remark')?.textContent === 'web node' &&
+      b?.querySelector('.hb-addr')?.textContent === '10.2.2.20' &&
+      o?.querySelector('.ov-wm-main')?.textContent === 'Tab B' &&
+      o?.querySelector('.ov-wm-sub')?.hidden === true &&
+      getComputedStyle(document.querySelector('[data-sshpad-ui="overlay"]')).pointerEvents === 'none';
+  }), 'Tab B renders JumpServer remark in banner, red production tone, and clean single-line host watermark');
+
+  // Inline note editor: typing "/" must not trigger command bar search; custom note + tone persist.
+  await banner.getByRole('button', { name: '编辑当前主机备注' }).click();
+  const noteInput = banner.getByRole('textbox', { name: '本地主机备注' });
+  await noteInput.waitFor();
+  await noteInput.fill('核心/线上Web节点');
+  assert.equal(await page.evaluate(() => {
+    const root = document.querySelector('[data-sshpad-ui="banner"]').shadowRoot;
+    return root.activeElement?.className;
+  }), 'hb-pop-input');
+  await banner.getByRole('button', { name: '黄·预发' }).click();
+  await banner.getByRole('button', { name: '字体颜色 亮黄' }).click();
+  await banner.getByRole('button', { name: '保存', exact: true }).click();
+  await until(async () => page.evaluate(() => {
+    const b = document.querySelector('[data-sshpad-ui="banner"]')?.shadowRoot;
+    const o = document.querySelector('[data-sshpad-ui="overlay"]')?.shadowRoot;
+    return b?.querySelector('.hb-bar')?.dataset.tone === 'amber' &&
+      b?.querySelector('.hb-bar')?.style.getPropertyValue('--remark-fg') === '#ffd43b' &&
+      b?.querySelector('.hb-remark')?.textContent === '核心/线上Web节点' &&
+      b?.querySelector('.hb-secondary')?.textContent === '(web node)' &&
+      o?.querySelector('.ov-wm')?.style.getPropertyValue('--wm-color') === '#ffd43b' &&
+      o?.querySelector('.ov-wm-main')?.textContent === '核心/线上Web节点';
+  }), 'Custom local remark, amber tone, and custom font color update banner and watermark immediately');
+
+  // Quick watermark toggle on banner hides watermark and syncs with options page.
+  await banner.getByRole('button', { name: '切换终端背景水印' }).click();
+  await until(async () => page.evaluate(() => {
+    const o = document.querySelector('[data-sshpad-ui="overlay"]')?.shadowRoot;
+    return o?.querySelector('.ov-wm')?.hidden === true;
+  }), 'Banner toggle hides watermark');
+
+  await recordingOptions.bringToFront();
+  await recordingOptions.getByText('核心/线上Web节点').waitFor();
+  await recordingOptions.getByText('字体 #ffd43b').waitFor();
+  assert.equal(await recordingOptions.locator('#host-display-watermark').isChecked(), false);
+  await recordingOptions.locator('#host-display-watermark').check();
+  await recordingOptions.locator('#host-wm-content').selectOption('full');
+  await recordingOptions.locator('#host-wm-position').selectOption('bottom-right');
+  await recordingOptions.locator('#host-wm-opacity').fill('22');
+  await recordingOptions.locator('#host-wm-opacity').dispatchEvent('change');
+  await recordingOptions.locator('#host-text-color').fill('#38e8ff');
+  await recordingOptions.locator('#host-text-color').dispatchEvent('change');
+
+  await page.bringToFront();
+  await until(async () => page.evaluate(() => {
+    const wm = document.querySelector('[data-sshpad-ui="overlay"]')?.shadowRoot?.querySelector('.ov-wm');
+    const sub = wm?.querySelector('.ov-wm-sub');
+    // Per-host #ffd43b still overrides global #38e8ff on Tab B, and 'full' mode shows sub-line.
+    return wm && !wm.hidden && wm.dataset.pos === 'bottom-right' &&
+      wm.style.getPropertyValue('--wm-opacity') === '0.22' &&
+      wm.style.getPropertyValue('--wm-color') === '#ffd43b' &&
+      sub && !sub.hidden && sub.textContent?.includes('Tab B · 10.2.2.20 · Production / Web');
+  }), 'Options page watermark changes push live while per-host font color keeps priority');
+
+  // Deleting custom note in options reverts Tab B to JumpServer remark & falls back to global custom font color.
+  await recordingOptions.bringToFront();
+  await recordingOptions.getByRole('button', { name: '删除主机备注 Tab B' }).click();
+  await recordingOptions.getByText('暂未添加本地自定义备注').waitFor();
+  await page.bringToFront();
+  await until(async () => page.evaluate(() => {
+    const b = document.querySelector('[data-sshpad-ui="banner"]')?.shadowRoot;
+    const wm = document.querySelector('[data-sshpad-ui="overlay"]')?.shadowRoot?.querySelector('.ov-wm');
+    return b?.querySelector('.hb-bar')?.dataset.tone === 'red' &&
+      b?.querySelector('.hb-remark')?.textContent === 'web node' &&
+      b?.querySelector('.hb-bar')?.style.getPropertyValue('--remark-fg') === '#38e8ff' &&
+      wm?.style.getPropertyValue('--wm-color') === '#38e8ff';
+  }), 'Deleting custom note restores JumpServer remark and falls back to global custom font color');
+
+  // Resetting global font color to auto clears inline custom colors.
+  await recordingOptions.bringToFront();
+  await recordingOptions.locator('#host-text-color-auto').click();
+  await page.bringToFront();
+  await until(async () => page.evaluate(() => {
+    const b = document.querySelector('[data-sshpad-ui="banner"]')?.shadowRoot;
+    const wm = document.querySelector('[data-sshpad-ui="overlay"]')?.shadowRoot?.querySelector('.ov-wm');
+    return b?.querySelector('.hb-bar')?.style.getPropertyValue('--remark-fg') === '' &&
+      wm?.style.getPropertyValue('--wm-color') === '';
+  }), 'Resetting global font color restores automatic env color');
+
+  // Ambiguous duplicate asset names refuse to guess; KoKo Pinia runtime asset.id disambiguates cleanly.
+  await page.evaluate(() => {
+    document.querySelector('#View_A button').textContent = 'dup-host';
+    window.activate('A');
+  });
+  await until(async () => page.evaluate(() => {
+    const b = document.querySelector('[data-sshpad-ui="banner"]')?.shadowRoot;
+    return b?.querySelector('.hb-state')?.textContent?.includes('重名×2') &&
+      b?.querySelector('.hb-remark')?.hidden === true;
+  }), 'Ambiguous duplicate asset names warn instead of displaying wrong remark');
+
+  await page.evaluate(() => {
+    const conn = document.querySelector('#ko-A').contentWindow.state.connection;
+    conn.asset = { id: 'asset-dup-2' };
+  });
+  await until(async () => page.evaluate(() => {
+    const b = document.querySelector('[data-sshpad-ui="banner"]')?.shadowRoot;
+    const o = document.querySelector('[data-sshpad-ui="overlay"]')?.shadowRoot;
+    return b?.querySelector('.hb-remark')?.textContent === 'cluster beta' &&
+      b?.querySelector('.hb-addr')?.textContent === '10.5.0.2' &&
+      o?.querySelector('.ov-wm-main')?.textContent === 'cluster beta';
+  }), 'KoKo runtime asset.id resolves exact asset among duplicate names');
+
+  // Disconnected session still displays host identity with a disconnected indicator.
+  await page.evaluate(() => {
+    const conn = document.querySelector('#ko-A').contentWindow.state.connection;
+    conn.socket.readyState = WebSocket.CLOSED;
+    conn.socket.dispatchEvent(new Event('close'));
+  });
+  await until(async () => page.evaluate(() => {
+    const b = document.querySelector('[data-sshpad-ui="banner"]')?.shadowRoot;
+    return b?.querySelector('.hb-state')?.textContent?.includes('已断开') &&
+      b?.querySelector('.hb-remark')?.textContent === 'cluster beta';
+  }), 'Disconnected terminal preserves host identity banner with disconnected badge');
+
   assert.deepEqual(pageErrors, []);
 
-  console.log('Chrome MV3 fixture passed: authorization scope, import/diff, order, A/B targeting, single CR, terminal focus for interactive input, split, race, disconnect, permissions, refresh, wrapping, and manual management, bulk delete, legacy settings, independent site groups, color presets and original button labels, group renaming, unpacked extension update, live hot-reload, footer colour adoption, delayed Send String submissions, reordering, undo, export, folding, terminal output recording/dumping, and quick-connect terminal palette.');
+  console.log('Chrome MV3 fixture passed: authorization scope, import/diff, order, A/B targeting, single CR, terminal focus for interactive input, split, race, disconnect, permissions, refresh, wrapping, and manual management, bulk delete, legacy settings, independent site groups, color presets and original button labels, group renaming, unpacked extension update, live hot-reload, footer colour adoption, delayed Send String submissions, reordering, undo, export, folding, terminal output recording/dumping, quick-connect terminal palette, and screen host identity/watermark/custom notes.');
 } finally {
   await Promise.allSettled(contexts.map(context => context.close()));
   for (const server of servers) server.close();

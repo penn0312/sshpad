@@ -5,6 +5,13 @@ import { buildCatalog } from './catalog.js';
 import { credentialHint } from './sensitive.js';
 import { normalizeRecordingSettings, prepareRecordingFile } from './recording.js';
 import {
+  deleteHostNote,
+  normalizeHostDisplaySettings,
+  normalizeHostNotes,
+  notesForOrigin,
+  upsertHostNote,
+} from './host-identity.js';
+import {
   deletePendingSave,
   getPendingSave,
   getSavedDirHandle,
@@ -42,6 +49,34 @@ async function removePendingSave(id) {
 async function readRecordingSettings() {
   const { recordingSettings } = await chrome.storage.local.get('recordingSettings');
   return normalizeRecordingSettings(recordingSettings);
+}
+
+async function readHostDisplaySettings() {
+  const { hostDisplaySettings } = await chrome.storage.local.get('hostDisplaySettings');
+  return normalizeHostDisplaySettings(hostDisplaySettings);
+}
+
+async function readHostNotes() {
+  const { hostNotes } = await chrome.storage.local.get('hostNotes');
+  return normalizeHostNotes(hostNotes);
+}
+
+async function updateHostDisplaySettings(patch) {
+  const current = await readHostDisplaySettings();
+  const next = normalizeHostDisplaySettings({
+    enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
+    showBanner: patch.showBanner !== undefined ? patch.showBanner : current.showBanner,
+    showWatermark: patch.showWatermark !== undefined ? patch.showWatermark : current.showWatermark,
+    showBorder: patch.showBorder !== undefined ? patch.showBorder : current.showBorder,
+    watermarkContent: patch.watermarkContent !== undefined ? patch.watermarkContent : current.watermarkContent,
+    watermarkPosition: patch.watermarkPosition !== undefined ? patch.watermarkPosition : current.watermarkPosition,
+    watermarkOpacity: patch.watermarkOpacity !== undefined ? patch.watermarkOpacity : current.watermarkOpacity,
+    watermarkSize: patch.watermarkSize !== undefined ? patch.watermarkSize : current.watermarkSize,
+    autoColorByEnv: patch.autoColorByEnv !== undefined ? patch.autoColorByEnv : current.autoColorByEnv,
+    textColor: patch.textColor !== undefined ? patch.textColor : current.textColor,
+  });
+  await chrome.storage.local.set({ hostDisplaySettings: next });
+  return next;
 }
 
 function serialize(operation) {
@@ -309,12 +344,33 @@ async function restoreSources({ before, expected }) {
 
 async function optionsMessage(message) {
   if (message.type === 'settings') {
-    const [sites, data, recording] = await Promise.all([
+    const [sites, data, recording, hostDisplay, hostNotes] = await Promise.all([
       readSites(),
       chrome.storage.local.get('libraries'),
       readRecordingSettings(),
+      readHostDisplaySettings(),
+      readHostNotes(),
     ]);
-    return { sites, ...data, recording };
+    return { sites, ...data, recording, hostDisplay, hostNotes };
+  }
+  if (message.type === 'host-display-settings') {
+    return serialize(async () => ({ hostDisplay: await updateHostDisplaySettings(message) }));
+  }
+  if (message.type === 'save-host-note') {
+    return serialize(async () => {
+      const current = await readHostNotes();
+      const next = upsertHostNote(current, message);
+      await chrome.storage.local.set({ hostNotes: next });
+      return { hostNotes: next };
+    });
+  }
+  if (message.type === 'delete-host-note') {
+    return serialize(async () => {
+      const current = await readHostNotes();
+      const next = deleteHostNote(current, message.key);
+      await chrome.storage.local.set({ hostNotes: next });
+      return { hostNotes: next };
+    });
   }
   if (message.type === 'recording-settings') {
     return serialize(async () => {
@@ -370,6 +426,32 @@ async function terminalMessage(message, sender) {
     await chrome.runtime.openOptionsPage();
     return {};
   }
+  if (message.type === 'host-display-settings') {
+    const hostDisplay = await serialize(() => updateHostDisplaySettings(message));
+    return { ok: true, hostDisplay };
+  }
+  if (message.type === 'save-host-note') {
+    try {
+      const next = await serialize(async () => {
+        const current = await readHostNotes();
+        const updated = upsertHostNote(current, {
+          origin: site.origin,
+          key: typeof message.key === 'string' && message.key.startsWith(`${site.origin}::`) ? message.key : undefined,
+          assetId: message.assetId,
+          assetName: message.assetName,
+          address: message.address,
+          note: message.note,
+          tone: message.tone,
+          textColor: message.textColor,
+        });
+        await chrome.storage.local.set({ hostNotes: updated });
+        return updated;
+      });
+      return { ok: true, hostNotes: notesForOrigin(next, site.origin) };
+    } catch (error) {
+      return { ok: false, reason: error?.message || '保存主机备注失败。' };
+    }
+  }
   const { libraries = {} } = await chrome.storage.local.get('libraries');
   const libraryForSite = source => visibleLibrary(libraryWithEdits(source), site.groups);
   // The bar is a plain script with no imports, so every derived field it needs
@@ -389,13 +471,20 @@ async function terminalMessage(message, sender) {
   }
 
   if (message.type === 'status') {
-    const [result, recording] = await Promise.all([run(null), readRecordingSettings()]);
+    const [result, recording, hostDisplay, hostNotes] = await Promise.all([
+      run(null),
+      readRecordingSettings(),
+      readHostDisplaySettings(),
+      readHostNotes(),
+    ]);
     const revisionKey = JSON.stringify([site.groups, orderedSources(libraries).map(source => source.revision)]);
     return {
       ...result,
       revisionKey,
       hasSites: sites.length > 0,
       recording,
+      hostDisplay,
+      hostNotes: notesForOrigin(hostNotes, site.origin),
       catalog: revisionKey === message.knownRevision ? undefined : catalogForSite(),
     };
   }
@@ -617,10 +706,12 @@ chrome.runtime.onConnect.addListener(port => {
 // them keeps the bar correct while letting the service worker sleep.
 let pushing = Promise.resolve();
 async function pushCatalogs() {
-  const [sites, { libraries = {} }, recording] = await Promise.all([
+  const [sites, { libraries = {} }, recording, hostDisplay, hostNotes] = await Promise.all([
     readSites(),
     chrome.storage.local.get('libraries'),
     readRecordingSettings(),
+    readHostDisplaySettings(),
+    readHostNotes(),
   ]);
   const tabs = await chrome.tabs.query({});
   await Promise.all(tabs.map(async tab => {
@@ -641,7 +732,13 @@ async function pushCatalogs() {
       { library: libraryForSite(source), revision: source.revision }))));
     const revisionKey = JSON.stringify([site.groups, orderedSources(libraries).map(source => source.revision)]);
     await chrome.tabs.sendMessage(tab.id, {
-      type: 'catalog', catalog, revisionKey, hasSites: sites.length > 0, recording,
+      type: 'catalog',
+      catalog,
+      revisionKey,
+      hasSites: sites.length > 0,
+      recording,
+      hostDisplay,
+      hostNotes: notesForOrigin(hostNotes, site.origin),
     }).catch(() => {});
   }));
 }
@@ -655,7 +752,8 @@ function schedulePush() {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (!changes.libraries && !changes.sites && !changes.recordingSettings) return;
+  if (!changes.libraries && !changes.sites && !changes.recordingSettings &&
+      !changes.hostDisplaySettings && !changes.hostNotes) return;
   schedulePush();
 });
 

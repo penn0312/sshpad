@@ -1,6 +1,7 @@
 import { commandColors, diffLibrary, exportLibrary, libraryWithEdits, orderedSources, validateCommand, validateLibrary, validateName } from './library.js';
 import { setupSites } from './site-settings.js';
 import { setupRecording } from './recording-settings.js';
+import { setupHostDisplay } from './host-display-settings.js';
 
 const view = id => document.getElementById(id);
 let pending = null;
@@ -63,6 +64,7 @@ function undoFor(previous, next) {
 
 const siteSettings = setupSites(request);
 const recordingSettings = setupRecording(request);
+const hostDisplaySettings = setupHostDisplay(request);
 view('open-shortcuts')?.addEventListener('click', () => {
   chrome.tabs?.create?.({ url: 'chrome://extensions/shortcuts' }).catch(() => {});
 });
@@ -631,8 +633,9 @@ view('load-example').addEventListener('click', async () => {
 });
 
 try {
-  const { sites, libraries, recording } = await request({ type: 'settings' });
+  const { sites, libraries, recording, hostDisplay, hostNotes } = await request({ type: 'settings' });
   siteSettings.showSites(sites);
+  hostDisplaySettings.showHostDisplay(hostDisplay, hostNotes);
   await recordingSettings.showRecording(recording);
   showLibraries(libraries);
 } catch (error) {

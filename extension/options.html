@@ -17,6 +17,7 @@
       <nav aria-label="设置导航">
         <a href="#sites" data-nav="sites">站点授权</a>
         <a href="#quick-connect" data-nav="quick-connect">快捷连接</a>
+        <a href="#host-display" data-nav="host-display">主机标识</a>
         <a href="#recording" data-nav="recording">终端录制</a>
         <a href="#library" data-nav="library">命令库</a>
         <a href="#import" data-nav="import">导入与导出</a>
@@ -47,6 +48,82 @@
       <div class="controls">
         <button id="open-shortcuts" type="button" class="secondary">打开 Chrome 快捷键设置</button>
       </div>
+    </section>
+    <section id="host-display" aria-labelledby="host-display-heading">
+      <h2 id="host-display-heading">终端主机标识与屏幕备注</h2>
+      <p class="field-help">
+        自动读取 JumpServer 资产的名称、IP、分组与备注（comment），结合本地自定义备注放大展示在终端屏幕上，避免只看顶部小标签时搞混机器。
+      </p>
+      <div class="host-display-options">
+        <label class="checkbox"><input type="checkbox" id="host-display-enabled" checked> 启用屏幕主机标识</label>
+        <label class="checkbox"><input type="checkbox" id="host-display-banner" checked> 终端顶部彩色身份横幅（备注、主机名、IP、分组与快速编辑）</label>
+        <label class="checkbox"><input type="checkbox" id="host-display-watermark" checked> 终端背景大字水印（鼠标完全穿透，不遮挡选中与输入）</label>
+        <label class="checkbox"><input type="checkbox" id="host-display-border" checked> 终端环境色警示边框（生产红 / 预发黄 / 测试绿）</label>
+        <label class="checkbox"><input type="checkbox" id="host-display-autocolor" checked> 按主机名、分组或备注关键词自动识别环境配色</label>
+      </div>
+      <div class="host-wm-controls">
+        <label>
+          <span>水印显示内容</span>
+          <select id="host-wm-content">
+            <option value="name" selected>仅主机名 / 标题（简洁单行）</option>
+            <option value="remark">备注 + 主机名</option>
+            <option value="full">完整信息（备注 · IP · 分组）</option>
+          </select>
+        </label>
+        <label>
+          <span>水印位置</span>
+          <select id="host-wm-position">
+            <option value="center">终端居中</option>
+            <option value="bottom-right">右下角</option>
+            <option value="top-right">右上角</option>
+          </select>
+        </label>
+        <label>
+          <span>水印字号</span>
+          <select id="host-wm-size">
+            <option value="small">小</option>
+            <option value="medium" selected>中</option>
+            <option value="large">大</option>
+          </select>
+        </label>
+        <label class="host-wm-opacity-field">
+          <span>水印透明度 <output id="host-wm-opacity-value" for="host-wm-opacity">14%</output></span>
+          <input type="range" id="host-wm-opacity" min="6" max="35" step="1" value="14">
+        </label>
+      </div>
+      <div class="host-color-controls">
+        <span class="host-color-title">字体颜色（横幅备注与背景水印）</span>
+        <div class="host-color-row">
+          <button id="host-text-color-auto" type="button" class="secondary host-color-auto-btn" aria-pressed="true">跟随环境色</button>
+          <div id="host-text-color-swatches" class="host-color-swatches" role="group" aria-label="常用字体颜色"></div>
+          <label class="host-color-picker-wrap">
+            <input type="color" id="host-text-color" value="#ffd43b" aria-label="自定义字体颜色">
+            <span>自选颜色</span>
+          </label>
+          <code id="host-text-color-value" class="host-color-hex">跟随环境色</code>
+        </div>
+      </div>
+      <div id="host-display-preview" class="host-preview" aria-hidden="true">
+        <div id="host-preview-banner" class="host-preview-banner" data-tone="red">
+          <span class="hp-pill">生产</span>
+          <strong class="hp-remark">核心支付主库 MySQL 8.0</strong>
+          <span class="hp-meta">prod-db-01 · 10.24.8.20 · Production / MySQL</span>
+        </div>
+        <div class="host-preview-screen">
+          <div class="hp-term">ops@prod-db-01:~$ systemctl status mysql<br>● mysql.service - MySQL Community Server<br>   Active: active (running)</div>
+          <div id="host-preview-border" class="host-preview-border" data-tone="red"></div>
+          <div id="host-preview-wm" class="host-preview-wm" data-tone="red" data-pos="center" data-size="medium">
+            <div class="hp-wm-main">核心支付主库 MySQL 8.0</div>
+            <div class="hp-wm-sub">prod-db-01 · 10.24.8.20 · Production / MySQL</div>
+          </div>
+        </div>
+      </div>
+      <h3 class="sub-heading">本地自定义主机备注</h3>
+      <p id="host-notes-empty" class="field-help">
+        暂未添加本地自定义备注。在 Luna 终端顶部横幅点击「备注」即可为当前主机设置专属备注与警示颜色。
+      </p>
+      <ul id="host-notes-list"></ul>
+      <p id="host-display-status" role="status"></p>
     </section>
     <section id="recording" aria-labelledby="recording-heading">
       <h2 id="recording-heading">终端输出录制</h2>
