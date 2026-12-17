@@ -1,0 +1,49 @@
+name: JumpServer 版本兼容性反馈
+description: 反馈你正在使用的 JumpServer 版本兼容情况（正常可用 / 部分异常 / 需适配）
+title: "[兼容性] JumpServer v"
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！sshpad 将所有上游 DOM / 状态探测收敛在 `extension/probe.js` 中，提供以下信息能帮助快速完成版本适配。
+  - type: input
+    id: jumpserver-version
+    attributes:
+      label: JumpServer 版本
+      description: 可在 JumpServer 页面底部或「关于」中查看
+      placeholder: 例如：v3.10.12 / v4.6.0 / v4.10.21
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: 当前状态
+      options:
+        - 全部功能正常可用
+        - 部分功能异常（请在下方勾选）
+        - 无法识别会话 / 命令栏停用
+    validations:
+      required: true
+  - type: checkboxes
+    id: features
+    attributes:
+      label: 涉及的功能模块
+      options:
+        - label: 屏幕主机标识与大字水印
+        - label: 分组快捷命令栏（命令提交）
+        - label: Alt+K 快捷连接 / 标签切换
+        - label: 终端实时录制 / 缓冲导出
+  - type: input
+    id: browser
+    attributes:
+      label: 浏览器与扩展版本
+      placeholder: 例如：Chrome 131 / Edge 131，sshpad v1.6.0
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 现象描述或提示文案
+      description: 请描述底栏提示信息、浏览器控制台报错或截图（注意先打码脱敏 IP / 域名 / 主机名）
+      placeholder: 例如：打开 Luna 页面后底栏显示「未检测到活动会话」……

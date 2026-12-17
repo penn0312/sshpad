@@ -1,0 +1,26 @@
+name: 问题反馈 / 功能建议
+description: 反馈 Bug 或提出新功能想法
+title: "[反馈] "
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述或功能建议
+      description: 请简述你遇到的问题或希望新增的使用场景
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      placeholder: 例如：macOS / Windows，Chrome 131，JumpServer v4.10.21，sshpad v1.6.0
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤（Bug 填写）
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 实际结果 vs 期望结果

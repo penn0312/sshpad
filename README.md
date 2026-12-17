@@ -9,7 +9,7 @@
 ![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-4285F4)
 ![JumpServer](https://img.shields.io/badge/JumpServer%20Luna%20%2F%20KoKo-v4.10.21-1ab394)
 
-[功能演示](#核心功能演示) · [快速安装](#快速安装) · [使用速查](#使用速查) · [安全与隐私](#安全与隐私) · [本地开发](#开发)
+[功能演示](#核心功能演示) · [快速安装](#快速安装) · [使用速查](#使用速查) · [安全与隐私](#安全与隐私) · [本地开发](#开发) · **简体中文** / [English](README_EN.md)
 
 ![sshpad 终端全景效果](docs/images/overview.png)
 
@@ -83,7 +83,8 @@
 | ![主机标识与屏幕备注设置页](docs/images/settings-host.png) | ![命令库管理设置页](docs/images/settings.png) |
 
 - **按站点隔离**：可同时接入多套 JumpServer，每个站点独立选择显示哪些命令分组，本地主机备注同样按站点隔离。
-- **无痛维护**：拖动手柄（或键盘 `↑` `↓`）调序；删除无需弹框确认，支持右下角一键「撤销」；JSON 重新导入时保留本地修改、配色与排序。
+- **团队一人配置，全组共享**：把团队常用的连库、查日志、排障命令导出为 JSON 发给同事，导入即用；后续更新 JSON 重新导入时自动保留每个人的本地改名、配色与排序。
+- **无痛维护**：拖动手柄（或键盘 `↑` `↓`）调序；删除无需弹框确认，支持右下角一键「撤销」。
 
 ---
 
@@ -200,6 +201,7 @@ npx playwright install chromium
 npm test            # 单元 + 真实 Chromium 端到端 + SecureCRT 导出测试
 npm run package     # 打包生成 dist/sshpad-<version>.zip
 npm run docs:media  # 重新录制 README 截图与演示 GIF（docs/images/）
+npm run docs:store  # 重新生成 1280x800 商店上架截图（docs/store/）
 ```
 
 | 命令 | 覆盖范围 |
@@ -238,7 +240,7 @@ npm run docs:media  # 重新录制 README 截图与演示 GIF（docs/images/）
 
 ## 兼容性与相关文档
 
-- 适配 JumpServer Luna / KoKo **v4.10.21** 主终端页；如上游结构变化导致会话探测失效，扩展会**安全停用命令发送并说明原因**，不会误发。
+- 已在 JumpServer Luna / KoKo **v4.10.21** 主终端页完整验证；其他 v3.x / v4.x 版本欢迎在 [版本兼容性反馈](https://github.com/penn0312/sshpad/issues) 中留言或提交适配 PR。如上游结构变化导致会话探测失效，扩展会**安全停用命令发送并说明原因**，绝不误发。
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
-- Edge 商店上架与打包说明：[docs/publish-edge.md](docs/publish-edge.md)
+- 商店上架指南：[Chrome Web Store](docs/publish-chrome.md) · [Microsoft Edge Add-ons](docs/publish-edge.md)
 - 许可证：[MIT](LICENSE)

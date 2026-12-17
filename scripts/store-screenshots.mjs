@@ -1,4 +1,4 @@
-// Generates 1280x800 (24-bit RGB PNG, no alpha) screenshots for Chrome Web Store listing.
+// Generates 1280x800 (24-bit RGB PNG, no alpha) screenshots for Chrome Web Store & Edge Add-ons listings.
 // Uses local Luna/KoKo fixtures with visual styling overlaid only for screenshots;
 // does not modify tests/ or extension/.
 import { once } from 'node:events';
@@ -16,7 +16,7 @@ const kokoHtml = await readFile(join(root, 'tests/koko-fixture.html'), 'utf8');
 
 const lunaOverlay = `
 <style>
-  html, body { height: 100%; background: #14161a; color: #c8cdd6; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+  html, body { height: 100%; background: #14161a; color: #c8cdd6; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; overflow: hidden; }
   .tab-bar { background: #1b1e24; border-bottom: 1px solid #2b303a; height: 38px; display: flex; align-items: flex-end; padding: 0 12px; gap: 4px; }
   .tabs ul { gap: 4px; }
   .tabs li { list-style: none; }
@@ -26,8 +26,9 @@ const lunaOverlay = `
   }
   .tabs li.active button { background: #0f1115; color: #e6ebf2; border-color: #2b303a; font-weight: 500; }
   #winContainer { height: calc(100vh - 38px) !important; background: #0f1115; }
-  .content-windows { display: flex; flex: 1; min-height: 0; }
-  elements-content-window { display: flex; flex: 1; min-height: 0; }
+  .content-windows { display: flex; flex: 1; min-height: 0; position: relative; }
+  elements-content-window { display: none; flex: 1; min-height: 0; }
+  elements-content-window:has(> .window.active) { display: flex; }
   .window.active { display: flex; flex: 1; min-height: 0; }
   .view, .sub-view, elements-connector-koko, elements-iframe { display: flex; flex: 1; min-height: 0; }
   iframe { border: none; width: 100%; height: 100%; flex: 1; }
@@ -35,10 +36,24 @@ const lunaOverlay = `
 </style>
 <script>
   window.addEventListener('DOMContentLoaded', () => {
+    const windows = document.querySelector('.content-windows');
+    const tabs = document.querySelector('.tabs ul');
     const btnA = document.querySelector('#View_A button');
     const btnB = document.querySelector('#View_B button');
-    if (btnA) btnA.textContent = 'prod-app-01';
-    if (btnB) btnB.textContent = 'prod-db-01';
+    if (btnA) btnA.textContent = 'prod-db-01';
+    if (btnB) btnB.textContent = 'staging-api-01';
+
+    const tabC = document.createElement('elements-content-tab');
+    tabC.innerHTML = '<li id="View_C"><button type="button">dev-app-01</button></li>';
+    const winC = document.createElement('elements-content-window');
+    winC.innerHTML = '<div class="window" id="window-C"><div class="view">' +
+      '<div class="sub-view"><elements-connector-koko><elements-iframe>' +
+      '<iframe id="ko-C" src="/koko/connect/?fixture=C"></iframe>' +
+      '</elements-iframe></elements-connector-koko></div></div></div>';
+    tabs.append(tabC);
+    windows.append(winC);
+    tabC.querySelector('button').addEventListener('click', () => window.activate('C'));
+    window.activate('A');
   });
 </script>
 `;
@@ -59,41 +74,29 @@ const kokoOverlay = `
   .warn { color: #ebcb8b; }
   .cursor { display: inline-block; width: 8px; height: 15px; background: #d8dee9; vertical-align: -2px; margin-left: 2px; }
 </style>
-<div class="mock-term"><span class="muted">Last login: Tue Nov 24 17:42:10 2026 from 10.24.0.5</span>
-<span class="muted">Welcome to JumpServer Luna SSH Session · prod-app-01 (Ubuntu 24.04.1 LTS)</span>
+<div class="mock-term"><span class="muted">Last login: Thu Dec 17 10:15:10 2026 from 10.24.0.5</span>
+<span class="muted">Welcome to JumpServer Luna SSH Session · prod-db-01 (Ubuntu 24.04.1 LTS · 10.24.8.20)</span>
 
-<span class="green">ops@prod-app-01</span>:<span class="accent">/opt/app</span>$ uptime &amp;&amp; whoami
- 17:58:04 up 42 days,  6:19,  1 user,  load average: 0.41, 0.38, 0.35
+<span class="green">ops@prod-db-01</span>:<span class="accent">/var/lib/mysql</span>$ uptime &amp;&amp; whoami
+ 17:58:04 up 68 days,  4:12,  1 user,  load average: 0.36, 0.42, 0.39
 ops
 
-<span class="green">ops@prod-app-01</span>:<span class="accent">/opt/app</span>$ df -h / /var/log
+<span class="green">ops@prod-db-01</span>:<span class="accent">/var/lib/mysql</span>$ df -h / /var/lib/mysql
 Filesystem      Size  Used Avail Use% Mounted on
-/dev/nvme0n1p1  120G   48G   67G  42% /
-/dev/nvme1n1     80G   19G   57G  25% /var/log
+/dev/nvme0n1p1  200G   84G  116G  42% /
+/dev/nvme1n1    500G  218G  282G  44% /var/lib/mysql
 
-<span class="green">ops@prod-app-01</span>:<span class="accent">/opt/app</span>$ systemctl status app --no-pager -n 4
-<span class="ok">●</span> app.service - Application Backend Service
-     Loaded: loaded (/etc/systemd/system/app.service; enabled)
-     Active: <span class="ok">active (running)</span> since Mon 2026-11-23 09:15:22 CST; 1 day 8h ago
-   Main PID: 18422 (node)
-     Memory: 312.4M (peak: 348.0M)
+<span class="green">ops@prod-db-01</span>:<span class="accent">/var/lib/mysql</span>$ systemctl status mysql --no-pager -n 4
+<span class="ok">●</span> mysql.service - MySQL Community Server 8.0
+     Loaded: loaded (/etc/systemd/system/mysql.service; enabled)
+     Active: <span class="ok">active (running)</span> since Mon 2026-10-10 09:15:22 CST; 2 months ago
+   Main PID: 18422 (mysqld)
+     Memory: 16.4G (peak: 18.2G)
 
-<span class="green">ops@prod-app-01</span>:<span class="accent">/opt/app</span>$ <span class="cursor"></span></div>
+<span class="green">ops@prod-db-01</span>:<span class="accent">/var/lib/mysql</span>$ <span class="cursor"></span></div>
 `;
 
 const demoAssets = [
-  {
-    id: 'asset-app-01',
-    name: 'prod-app-01',
-    address: '10.24.8.12',
-    platform: { name: 'Linux' },
-    type: { value: 'linux', label: 'Linux' },
-    category: { value: 'host', label: 'Host' },
-    nodes: [{ name: 'Production / Core' }],
-    comment: '核心应用主节点',
-    is_active: true,
-    connectivity: { value: 'ok' },
-  },
   {
     id: 'asset-db-01',
     name: 'prod-db-01',
@@ -102,19 +105,7 @@ const demoAssets = [
     type: { value: 'linux', label: 'Linux' },
     category: { value: 'host', label: 'Host' },
     nodes: [{ name: 'Production / MySQL' }],
-    comment: '主库 MySQL 8.0',
-    is_active: true,
-    connectivity: { value: 'ok' },
-  },
-  {
-    id: 'asset-redis-01',
-    name: 'prod-redis-01',
-    address: '10.24.8.31',
-    platform: { name: 'Linux' },
-    type: { value: 'linux', label: 'Linux' },
-    category: { value: 'host', label: 'Host' },
-    nodes: [{ name: 'Production / Cache' }],
-    comment: '订单缓存集群',
+    comment: '核心支付主库 MySQL 8.0',
     is_active: true,
     connectivity: { value: 'ok' },
   },
@@ -126,7 +117,43 @@ const demoAssets = [
     type: { value: 'linux', label: 'Linux' },
     category: { value: 'host', label: 'Host' },
     nodes: [{ name: 'Staging / API' }],
-    comment: '预发环境网关',
+    comment: '预发环境网关节点',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+  {
+    id: 'asset-dev-app',
+    name: 'dev-app-01',
+    address: '10.30.1.42',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Dev / App' }],
+    comment: '开发联调应用机',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+  {
+    id: 'asset-app-01',
+    name: 'prod-app-01',
+    address: '10.24.8.12',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Production / Core' }],
+    comment: '核心业务主节点',
+    is_active: true,
+    connectivity: { value: 'ok' },
+  },
+  {
+    id: 'asset-redis-01',
+    name: 'prod-redis-01',
+    address: '10.24.8.31',
+    platform: { name: 'Linux' },
+    type: { value: 'linux', label: 'Linux' },
+    category: { value: 'host', label: 'Host' },
+    nodes: [{ name: 'Production / Cache' }],
+    comment: '订单缓存主集群',
     is_active: true,
     connectivity: { value: 'ok' },
   },
@@ -234,15 +261,28 @@ try {
     };
     await chrome.storage.local.set({
       libraries: { ops: { library, revision: 'r1', edits: {}, colors: {}, groupNames: {} } },
+      hostDisplaySettings: {
+        enabled: true,
+        showBanner: true,
+        showWatermark: true,
+        showBorder: true,
+        watermarkContent: 'name',
+        watermarkPosition: 'center',
+        watermarkOpacity: 20,
+        watermarkSize: 'medium',
+        autoColorByEnv: true,
+        textColor: '',
+      },
     });
   });
 
   await mkdir(outDir, { recursive: true });
 
-  // Screenshot 1: Luna terminal with sshpad command bar at 1280x800
+  // Screenshot 1: Luna terminal with host identity banner, watermark & command bar at 1280x800
   const page = await ctx.newPage();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/luna/`);
+  await page.locator('[data-sshpad-ui="banner"]').waitFor();
   await page.locator('aside[data-sshpad]').waitFor();
   await wait(1200);
   await page.screenshot({ path: join(outDir, 'screenshot-1-terminal.png') });
@@ -250,11 +290,19 @@ try {
   // Screenshot 3: Quick Connect palette overlay at 1280x800
   await page.locator('aside[data-sshpad]').getByRole('button', { name: '快捷连接终端' }).click();
   await page.locator('aside[data-sshpad]').getByText('prod-redis-01').waitFor();
-  await wait(300);
+  await wait(350);
   await page.screenshot({ path: join(outDir, 'screenshot-3-quick-connect.png') });
   await page.keyboard.press('Escape');
 
-  // Screenshot 2: Options page at 1280x800 (replace 127.0.0.1 display with clean example domain)
+  // Seed one local host note so Options host-display preview & note table look realistic
+  const banner = page.locator('[data-sshpad-ui="banner"]');
+  await banner.getByRole('button', { name: '编辑当前主机备注' }).click();
+  await banner.getByRole('textbox', { name: '本地主机备注' }).fill('支付主库-禁止DROP');
+  await banner.getByRole('button', { name: '保存', exact: true }).click();
+  await wait(350);
+
+  // Screenshot 2 & 4: Options page (command library & host display settings) at 1280x800
+  await options.bringToFront();
   await options.reload();
   await wait(800);
   await options.evaluate((actualOrigin) => {
@@ -266,9 +314,15 @@ try {
       }
     }
   }, origin);
+  await options.locator('#library').evaluate(el => el.scrollIntoView({ block: 'start' }));
+  await wait(250);
   await options.screenshot({ path: join(outDir, 'screenshot-2-options.png') });
 
-  console.log('Generated 1280x800 store screenshots in docs/store/');
+  await options.locator('#host-display').evaluate(el => el.scrollIntoView({ block: 'start' }));
+  await wait(250);
+  await options.screenshot({ path: join(outDir, 'screenshot-4-host-display.png') });
+
+  console.log('Generated 4 store screenshots (1280x800) in docs/store/');
   await ctx.close();
 } finally {
   server.close();

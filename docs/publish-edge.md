@@ -20,9 +20,10 @@ Microsoft Edge Add-ons 开发者注册与扩展上架**完全免费**（无需�
 | --- | --- | --- |
 | 扩展安装包（Package） | `dist/sshpad-<version>.zip` | `extension/` 打包产物 |
 | 商店图标（Store logo） | `docs/store/logo-300.png` | `300×300` PNG |
-| 截图 1（命令栏效果） | `docs/store/screenshot-1-terminal.png` | `1280×800` PNG |
-| 截图 2（设置页效果） | `docs/store/screenshot-2-options.png` | `1280×800` PNG |
-| 截图 3（快捷连接浮层） | `docs/store/screenshot-3-quick-connect.png` | `1280×800` PNG |
+| 截图 1（终端全景：主机水印 + 命令栏） | `docs/store/screenshot-1-terminal.png` | `1280×800` PNG |
+| 截图 2（命令库管理与拖拽排序） | `docs/store/screenshot-2-options.png` | `1280×800` PNG |
+| 截图 3（Alt+K 快捷连接浮层） | `docs/store/screenshot-3-quick-connect.png` | `1280×800` PNG |
+| 截图 4（主机标识与大字水印实时预览） | `docs/store/screenshot-4-host-display.png` | `1280×800` PNG |
 
 ## 3. 商店元数据（可直接复制填写）
 
@@ -35,9 +36,9 @@ Microsoft Edge Add-ons 开发者注册与扩展上架**完全免费**（无需�
 ### 商店详情（Store listings）
 
 #### 简体中文（zh-CN）
-- **名称**：`sshpad`
+- **名称**：`sshpad - JumpServer Luna 快捷命令栏与终端增强`
 - **简短说明（Short description，132 字以内）**：
-  `给 JumpServer Luna 终端加分组快捷命令栏、屏幕主机标识与大字水印，支持 Alt+K 快捷连接与终端输出录制导出。`
+  `给 JumpServer Luna 终端加生产红字大字水印、分组快捷命令栏、Alt+K 快捷连接与终端输出录制导出，纯本地零外联。`
 - **详细描述（Description）**：
   ```text
   sshpad 是专为 JumpServer Luna Web 终端打造的效率增强扩展（支持 Luna / KoKo v4.10.21）：
@@ -63,9 +64,9 @@ Microsoft Edge Add-ons 开发者注册与扩展上架**完全免费**（无需�
   ```
 
 #### English（en）
-- **Name**: `sshpad`
+- **Name**: `sshpad - JumpServer Luna Command Bar & Watermark`
 - **Short description**:
-  `Grouped command bar, screen host banner/watermark, Alt+K Quick Connect, and terminal output recorder for JumpServer Luna.`
+  `Production host watermark, grouped command bar, Alt+K Quick Connect, and terminal output recorder for JumpServer Luna.`
 - **Description**:
   ```text
   sshpad enhances JumpServer Luna web terminals (v4.10.21) without modifying the server:

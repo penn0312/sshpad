@@ -1,6 +1,6 @@
 {
   "name": "sshpad",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,8 @@
     "test:e2e": "node tests/browser.mjs",
     "test:python": "python3 -m unittest discover -s tests -v",
     "package": "node scripts/package.mjs",
-    "docs:media": "node scripts/generate-readme-media.mjs"
+    "docs:media": "node scripts/generate-readme-media.mjs",
+    "docs:store": "node scripts/store-screenshots.mjs"
   },
   "devDependencies": {
     "playwright": "1.65.1"
